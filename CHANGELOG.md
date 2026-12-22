@@ -1,0 +1,102 @@
+# Changelog
+
+One entry per version, newest first. The number is `VERSION` in `vantage\__init__.py`, and `tests\test_step14.py` fails if
+the two don't match. Semantic versioning, below 1.0.0 until Vantage goes public: a new feature or build step raises the
+middle number (0.13.1 -> 0.14.0), a fix the last one (0.14.0 -> 0.14.1). Commits that only change notes or tests get no version.
+
+The versions up to 0.14.0 were worked out afterwards from the git history (the commit is in brackets); the app itself said
+0.1.0 all that time.
+
+## 0.17.1 - 2026-12-22
+- README screenshots of the Overview and Overlay screens (`docs\screenshots\`), from the self-test's made-up demo readings. The
+  release zip has them too, so its README shows them.
+- The sensor reader no longer looks for one particular other program's reader by default: it reads once a second on its own clock.
+  It can still be given another reader's file to fall between (`-Other`). Takes effect after running the setup again.
+- Notes in the code about where parts came from are worded generally. Nothing looks different.
+
+## 0.17.0 - 2026-12-20
+- Ready to share: an MIT `LICENSE`, `THIRD-PARTY-NOTICES.md` (the bundled fonts and the programs Vantage works with), and a
+  README written for new users (install, the one-time admin setup, uninstall, reporting bugs).
+- Release zip: `python tools\build-release.py` builds `release\Vantage-<version>.zip` from the last commit, with only what is
+  needed to run Vantage.
+- The power caps' "isn't set up yet" hint now shows the setup command for the folder Vantage is in, wherever it was unpacked.
+  The setup's messages say where to get PawnIO and PresentMon. Nothing else looks or works differently.
+
+## 0.16.4 - 2026-12-20
+- Day-to-day work and finished versions are kept apart. Nothing looks or works differently.
+
+## 0.16.3 - 2026-12-19
+- Privacy: the git history is cleaned too. Every older version now holds only general or made-up values, also for the PC's specs in
+  the self-test's demo and the tests, so the commit numbers in brackets below are new ones. Nothing looks or works differently.
+
+## 0.16.2 - 2026-12-19
+- Opens sooner: the window starts while the rest of Vantage is still loading, and the screen that comes up first is filled first.
+- Uses less CPU: only the network adapter that is shown is read, the page gets one answer a second instead of two, and only
+  what changed is written to the page. Nothing looks or works differently.
+
+## 0.16.1 - 2026-12-19
+- Privacy: nothing personal is left in the code, the notes or the test data; the self-test's demo drives use made-up numbers.
+
+## 0.16.0 - 2026-12-19
+- Card glow: with Glow on, every card on every screen glows the same, not just the stat cards.
+
+## 0.15.0 - 2026-12-19
+- Card glow: Settings > Appearance, Glow (default) or No glow, on top of any theme. With Glow every stat card glows the same;
+  before, only the CPU card and the Gaming screen's FPS card did.
+- The cards on Overview and Gaming open what they show: CPU, GPU and Memory on Hardware, the frame times, the game in the library.
+  A Back button returns to where you were.
+- Hardware has a Memory card: RAM, VRAM and the programs using the most memory.
+- A past session opens its own view: FPS, frame times, temperatures, power and duration.
+
+## 0.14.1 - 2026-12-19
+- Fixed: the version number, stuck at 0.1.0 since the first build, is now the real one. The window's title and the tray
+  icon's hover text show it too.
+- Added this changelog.
+
+## 0.14.0 - 2026-12-19
+- The title bar, the brand text and every Vantage icon (window, taskbar, tray, desktop shortcut) follow the theme. (dc81d4d)
+
+## 0.13.1 - 2026-12-19
+- Fixed: the overlay and the mini panel no longer flicker from their stay-on-top timers. (2e06572)
+
+## 0.13.0 - 2026-12-18
+- Themes: 11 looks in Settings > Appearance, live in the window, the overlay and the mini panel. (6731a81)
+
+## 0.12.1 - 2026-12-18
+- Fixed: the overlay sits on the game's monitor and follows it, instead of the monitor of the window in front. (ec005f2)
+
+## 0.12.0 - 2026-12-18
+- Step 12: `python vantage.py --cost` shows Vantage's own CPU and memory. (bcfa14e)
+
+## 0.11.0 - 2026-12-18
+- Step 11: power caps (GPU power limit, CPU maximum state, reset), opt-in, each press through a Windows admin prompt. (78bbaee)
+
+## 0.10.0 - 2026-12-17
+- Step 10: the History screen, with temperatures and gaming time over 24 hours, 7 days or 30 days. (97fc01f)
+
+## 0.9.0 - 2026-12-17
+- Step 9: the in-game overlay (corner, contents, size, background, Ctrl+Alt+O). (dc2dbf1)
+
+## 0.8.0 - 2026-12-17
+- Step 8: the Gaming screen (live FPS and frame times, game library, past sessions, Always / Never lists). (2c0e782)
+
+## 0.7.0 - 2026-12-17
+- Step 7: the FPS reader and game detection. (ede49fe)
+
+## 0.6.0 - 2026-12-17
+- Step 6: the mini panel and the temperatures in the tray. (669692c)
+
+## 0.5.0 - 2026-12-17
+- Step 5: Settings and alerts (limits, notifications, start with Windows, hotkeys, units). (53b2a13)
+
+## 0.4.0 - 2026-12-16
+- Step 4: the Hardware screen (every sensor with min / max, why the GPU slows down, drive health). (4dca46b)
+
+## 0.3.0 - 2026-12-16
+- Step 3: the live Overview and the history database. (fa6f898)
+
+## 0.2.0 - 2026-12-16
+- Step 2: the GPU and Windows readers and Vantage's own sensor task. (016b97e)
+
+## 0.1.0 - 2026-12-16
+- Step 1: the window, theme, sidebar, tray icon, single instance and self-test. (2d4b623)

@@ -1,0 +1,17 @@
+# Vantage's own data: settings, database, logs, WebView2 profile (never in git)
+data/
+__pycache__/
+*.pyc
+# PresentMon download (the setup checks its SHA256 and signer; never committed)
+tools/presentmon/
+# The same kinds of file anywhere else: logs, databases, exports, keys (never in git)
+logs/
+*.log
+*.db
+*.db-*
+*.csv
+.env
+*.pem
+*.key
+# Release zips built by tools\build-release.py (never in git; a release is uploaded by the user)
+release/

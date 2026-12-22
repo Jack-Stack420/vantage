@@ -1,0 +1,370 @@
+"""The Hardware screen's data, worked out from the readers' snapshots. Read only: nothing here asks the
+hardware anything; it only looks at what readers.py already read.
+
+- rows(snapshot): every sensor as a flat list (group, name, value, unit), in the screen's order.
+- Tracker: the lowest and highest value of every row since Vantage started (or since Reset, which only
+  forgets these numbers in memory), and how often each GPU slowdown reason was on. Runs in the core,
+  so it keeps counting while the window is closed.
+- gpu_why(gpu data): why the GPU is slowing down, in plain words, from the driver's own reason bits.
+- drive_health(snapshot): a verdict per drive (healthy / keep an eye on it / back it up / unknown) from
+  the drive's own SMART counters, as the sensor reader passed them on.
+
+Everything returned is plain data (dicts, lists, strings, numbers) for the link and the page.
+"""
+import threading
+import time
+
+GB = 1024 ** 3
+MAX_ROWS = 300  # a runaway sensor list can't grow the tracker without end
+GROUPS = ("CPU", "GPU", "Memory", "Board", "Drives")
+
+# Warm / hot colour cues on the screen (the same as the Overview's; alerts come in step 5)
+CPU_HEAT, GPU_HEAT, DRIVE_HEAT = (80, 90), (80, 87), (50, 60)
+
+# The GPU's slowdown reason bits (see gpu.REASONS), as shown on the screen: (bit, short name, level)
+REASON_ORDER = [(0x40, "Too hot (hardware)", "bad"), (0x80, "Power brake", "bad"),
+                (0x8, "Hardware slowdown", "bad"), (0x20, "Heat (driver)", "warn"),
+                (0x4, "Power limit", "info"), (0x2, "Clock setting", "info"),
+                (0x100, "Display clock", "info"), (0x10, "Sync boost", "info"), (0x1, "Idle", "ok")]
+
+
+def _num(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if value != value or value in (float("inf"), float("-inf")):
+        return None
+    return float(value)
+
+
+def _row(group, key, name, value, unit, digits=0, heat=None):
+    row = {"id": f"{group}/{key}", "group": group, "name": str(name)[:48], "value": _num(value),
+           "unit": unit, "digits": digits}
+    if heat:
+        row["warm"], row["hot"] = heat
+    return row
+
+
+def _drive_label(n, disk, info):
+    letters = " ".join((disk or {}).get("letters") or [])
+    name = (info or {}).get("name") or ""
+    return letters or name or f"Drive {n}"
+
+
+def rows(snap):
+    """Every sensor in the snapshot: [{"id", "group", "name", "value", "unit", "digits", ("warm", "hot")}].
+    A sensor that wasn't read this second has value None."""
+    out = []
+    if not isinstance(snap, dict):
+        return out
+    w = (snap.get("windows") or {}).get("latest")
+    g = (snap.get("gpu") or {}).get("latest")
+    gd = (snap.get("gpu") or {}).get("detail") or {}
+    r = (snap.get("sensors") or {}).get("reading")
+
+    # CPU
+    if w:
+        out.append(_row("CPU", "load", "Load", w["cpu"].get("total"), "%"))
+        out.append(_row("CPU", "clock", "Clock (average)", w["cpu"].get("clock"), "MHz"))
+    if r:
+        cpu = r.get("cpu") or {}
+        out.append(_row("CPU", "package", "Package temperature", cpu.get("package"), "°C", heat=CPU_HEAT))
+        out.append(_row("CPU", "hottest", "Hottest core", cpu.get("hottest"), "°C", heat=CPU_HEAT))
+        for name, temp in cpu.get("cores") or []:
+            kind = {"P": "P-core", "E": "E-core"}.get(str(name)[:1], "Core")
+            out.append(_row("CPU", f"core.{name}", f"{kind} {str(name)[1:]}", temp, "°C", heat=CPU_HEAT))
+        out.append(_row("CPU", "power", "Package power", cpu.get("power"), "W", 1))
+        out.append(_row("CPU", "cores_power", "Cores power", cpu.get("cores_power"), "W", 1))
+        if cpu.get("vcore") is not None:
+            out.append(_row("CPU", "vcore", "Core voltage", cpu.get("vcore"), "V", 3))
+
+    # GPU
+    if g:
+        out.append(_row("GPU", "load", "Load", g.get("util"), "%"))
+        out.append(_row("GPU", "temp", "Temperature", g.get("temp"), "°C", heat=GPU_HEAT))
+        out.append(_row("GPU", "power", "Power", g.get("power"), "W", 1))
+        out.append(_row("GPU", "gfx", "Core clock", g.get("gfx"), "MHz"))
+        out.append(_row("GPU", "mem", "Memory clock", g.get("mem"), "MHz"))
+        vram = g.get("vram_used")
+        out.append(_row("GPU", "vram", "VRAM used", None if _num(vram) is None else vram / GB, "GB", 2))
+        speeds = gd.get("fan_speeds") or []
+        if speeds:
+            for i, (pct, rpm) in enumerate(speeds):
+                label = f"Fan {i + 1}" if len(speeds) > 1 else "Fan"
+                out.append(_row("GPU", f"fan{i}.pct", f"{label} duty", pct, "%"))
+                if rpm is not None:
+                    out.append(_row("GPU", f"fan{i}.rpm", f"{label} speed", rpm, "rpm"))
+        else:
+            out.append(_row("GPU", "fan", "Fans", g.get("fan"), "%"))
+
+    # Memory
+    if w:
+        out.append(_row("Memory", "used", "RAM used", w["memory"]["used"] / GB, "GB", 1))
+    if r:
+        for slot, temp in r.get("dimms") or []:
+            out.append(_row("Memory", f"dimm{slot}", f"Stick in slot {slot}", temp, "°C"))
+
+    # Board (the Super I/O chip: temperatures, fans, voltages)
+    if r:
+        for name, value in r.get("temps") or []:
+            out.append(_row("Board", f"t.{name}", name, value, "°C"))
+        for name, value in r.get("fans") or []:
+            out.append(_row("Board", f"f.{name}", name, value, "rpm"))
+        for name, value in r.get("volts") or []:
+            out.append(_row("Board", f"v.{name}", name, value, "V", 3))
+
+    # Drives
+    disks = (w or {}).get("disks") or {}
+    infos = {str(k): v for k, v in ((r or {}).get("drives") or {}).items()}
+    for n in sorted(set(disks) | set(infos), key=lambda k: int(k) if str(k).isdigit() else 99):
+        disk, info = disks.get(n), infos.get(n)
+        label = _drive_label(n, disk, info)
+        if info is not None:
+            out.append(_row("Drives", f"{n}.temp", f"{label} temperature", info.get("temp"), "°C", heat=DRIVE_HEAT))
+        if disk is not None:
+            out.append(_row("Drives", f"{n}.busy", f"{label} busy", disk.get("busy"), "%"))
+            for key, word in (("read", "read"), ("write", "write")):
+                v = _num(disk.get(key))
+                out.append(_row("Drives", f"{n}.{key}", f"{label} {word}", None if v is None else v / 1e6, "MB/s", 1))
+    return out
+
+
+class Tracker:
+    """Min / max of every row and the GPU's slowdown reasons, since `since`. Thread safe."""
+
+    def __init__(self, clock=time.time):
+        self.clock = clock
+        self.lock = threading.Lock()
+        self.snap = None
+        self._reset(None)
+
+    def _reset(self, t):
+        self.since = t
+        self.seen = {}        # id -> row with "min", "max" (insertion order = screen order)
+        self.gpu_samples = 0  # seconds with a GPU reading
+        self.reasons = {}     # bit -> seconds it was on
+
+    def add(self, snap):
+        """One snapshot (the readers thread, once a second)."""
+        t = snap.get("t") if isinstance(snap, dict) else None
+        found = rows(snap)
+        with self.lock:
+            self.snap = snap
+            if self.since is None:
+                self.since = t
+            for row in self.seen.values():
+                row["value"] = None  # gone this second (e.g. the sensor reader stopped): keep its min / max
+            for row in found:
+                old = self.seen.get(row["id"])
+                if old is None:
+                    if len(self.seen) >= MAX_ROWS:
+                        continue
+                    old = self.seen[row["id"]] = dict(row, min=None, max=None)
+                old["value"] = row["value"]
+                v = row["value"]
+                if v is not None:
+                    old["min"] = v if old["min"] is None else min(old["min"], v)
+                    old["max"] = v if old["max"] is None else max(old["max"], v)
+            g = ((snap or {}).get("gpu") or {}).get("latest")
+            bits = g.get("reasons") if g else None
+            if isinstance(bits, int) and not isinstance(bits, bool):
+                self.gpu_samples += 1
+                for bit, _, _ in REASON_ORDER:
+                    if bits & bit:
+                        self.reasons[bit] = self.reasons.get(bit, 0) + 1
+
+    def reset(self):
+        """Forget the min / max and the slowdown counts (memory only); counting starts again now."""
+        with self.lock:
+            self._reset(self.clock())
+
+    def view(self):
+        """Everything the Hardware screen shows, plain data."""
+        with self.lock:
+            snap = self.snap
+            table = [dict(row) for row in self.seen.values()]
+            # Rows grouped in screen order; within a group, the order they first came in
+            table.sort(key=lambda row: GROUPS.index(row["group"]) if row["group"] in GROUPS else len(GROUPS))
+            samples, counts, since = self.gpu_samples, dict(self.reasons), self.since
+        shares = [{"name": name, "level": level, "share": counts.get(bit, 0) / samples}
+                  for bit, name, level in REASON_ORDER if samples]
+        sensors = (snap or {}).get("sensors") or {"state": "off", "detail": "", "reading": None}
+        return {"t": (snap or {}).get("t"), "since": since, "demo": bool((snap or {}).get("demo")),
+                "rows": table, "gpu": gpu_why((snap or {}).get("gpu")), "slowdown": shares,
+                "gpu_seconds": samples, "drives": drive_health(snap),
+                "sensors": {"state": sensors.get("state"), "detail": sensors.get("detail") or ""}}
+
+
+# ------------------------------------------------------------------ why the GPU slows down
+def _w(v, digits=0):
+    v = _num(v)
+    return "—" if v is None else f"{v:.{digits}f}"
+
+
+def gpu_why(gpu):
+    """{"level": ok | info | warn | bad | off, "headline", "text", "active": [short names], "facts": [[label, text]]}"""
+    gpu = gpu or {}
+    g, d = gpu.get("latest"), gpu.get("detail") or {}
+    if not g:
+        return {"level": "off", "headline": "GPU not read", "active": [], "facts": [],
+                "text": gpu.get("error") or "Waiting for the graphics driver."}
+    bits = g.get("reasons")
+    power, limit, default = _num(g.get("power")), _num(g.get("limit")), _num(d.get("default_limit"))
+    lowered = limit is not None and default is not None and limit < default - 1
+    if not isinstance(bits, int) or isinstance(bits, bool):
+        level, headline = "off", "The driver doesn't say"
+        text = "This card or driver doesn't report why its clocks change."
+        active = []
+    else:
+        active = [name for bit, name, _ in REASON_ORDER if bits & bit]
+        if bits & 0x40:
+            level, headline = "bad", "Too hot: the card is cutting its clocks hard"
+            text = ("The GPU hit its own hardware temperature limit and slowed itself down to protect itself. "
+                    "Check its fans, the case airflow and dust.")
+        elif bits & 0x80:
+            level, headline = "bad", "Power brake: told to slow down"
+            text = ("The card was signalled to slow down at once, usually because the power supply or its "
+                    "cable can't keep up. Check the GPU's power cables.")
+        elif bits & 0x8:
+            level, headline = "bad", "Hardware slowdown"
+            text = ("The card cut its clocks by itself, for heat or because its power supply couldn't keep up. "
+                    "Check its temperature, fans and power cables.")
+        elif bits & 0x20:
+            level, headline = "warn", "Slowing down a little for heat"
+            text = ("The driver is lowering the clocks to keep the GPU cooler. More airflow or a lower power "
+                    "limit helps.")
+        elif bits & 0x4:
+            level, headline = "info", "Held back by its power limit"
+            if lowered:
+                text = (f"It is using all the power it is allowed: {_w(power)} W of a {_w(limit)} W limit. "
+                        f"That limit is set below the card's default of {_w(default)} W, so this is expected. "
+                        "It goes back to the default when the PC restarts.")
+            else:
+                text = (f"It is using all the power it is allowed ({_w(limit)} W). That's normal under full load: "
+                        "the GPU boosts as high as its power limit allows.")
+        elif bits & (0x2 | 0x100 | 0x10):
+            level, headline = "info", "Clocks held by a setting"
+            text = ("A clock setting (an application clock, the display clock or sync boost) is capping the "
+                    "clocks. Nothing is wrong.")
+        elif bits & 0x1:
+            level, headline = "ok", "Not held back: idle"
+            text = "Nothing is asking much of the GPU, so it runs slowly to save power. That's normal."
+        else:
+            level, headline = "ok", "Not held back"
+            text = "Nothing is limiting the GPU right now: it runs as fast as the work needs."
+    facts = [["Load", f"{_w(g.get('util'))} %"]]
+    top = _num(d.get("max_gfx"))
+    facts.append(["Core clock", f"{_w(g.get('gfx'))} MHz" + (f" of {_w(top)} MHz max" if top else "")])
+    facts.append(["Power", f"{_w(power, 1)} W of {_w(limit)} W limit"])
+    if default is not None:
+        facts.append(["Default limit", f"{_w(default)} W" + (" (yours is lower)" if lowered else "")])
+    slow = _num(d.get("slow_temp"))
+    facts.append(["Temperature", f"{_w(g.get('temp'))} °C" + (f" (slows at {_w(slow)} °C)" if slow else "")])
+    link, top_link = d.get("link"), d.get("pcie_max")
+    if link:
+        facts.append(["PCIe link", f"Gen {link[0]} x{link[1]}" + (f" (up to Gen {top_link[0]} x{top_link[1]})" if top_link else "")])
+    if d.get("driver"):
+        facts.append(["Driver", str(d["driver"])])
+    return {"level": level, "headline": headline, "text": text, "active": active, "facts": facts}
+
+
+# ------------------------------------------------------------------ drive health
+def _count(raw, attribute):
+    v = _num((raw or {}).get(attribute)) if raw else None
+    if v is None:
+        v = _num((raw or {}).get(str(attribute))) if raw else None
+    return None if v is None else int(v)
+
+
+def _tb(v):
+    v = _num(v)
+    if v is None:
+        return None
+    return f"{v / 1e12:.1f} TB" if v >= 1e12 else f"{v / 1e9:.0f} GB" if v >= 1e9 else f"{v / 1e6:.0f} MB"
+
+
+def verdict(info, sensors_on=True):
+    """(level, headline, text) for one drive's sensor-reader entry (sensors.parse's drives[n]) or None.
+    level: good | warn | bad | unknown."""
+    if not info:
+        if not sensors_on:
+            return "unknown", "Not read", "Drive health needs Vantage's sensor reader (see Settings)."
+        return "unknown", "No health data", "The sensor reader found no SMART data for this drive."
+    health = info.get("health") or {}
+    raw = health.get("raw") or {}
+    life = _num(info.get("life"))
+    status = str(health.get("status") or "").lower()
+    pending, bad, moved, events = _count(raw, 197), _count(raw, 198), _count(raw, 5), _count(raw, 196)
+    if pending or bad:
+        n = (pending or 0) + (bad or 0)
+        return ("bad", "Back up this drive",
+                f"It has {n} sector{'s' if n != 1 else ''} it can't read reliably. Copy what matters to another "
+                "drive soon, then think about replacing it.")
+    if life is not None and life <= 10:
+        return "bad", "Nearly worn out", f"Only {life:.0f} % of its rated life is left. Plan to replace it."
+    if any(word in status for word in ("bad", "fail", "critical")):
+        return "bad", "The drive reports a problem", "Its own health check failed. Back it up and replace it."
+    if moved or events:
+        n = moved or events
+        return ("warn", "Keep an eye on it",
+                f"It has swapped {n} worn sector{'s' if n != 1 else ''} for spares. A few are common; if the number "
+                "keeps growing, back it up and replace it.")
+    if life is not None and life <= 30:
+        return "warn", "Wearing out", f"{life:.0f} % of its rated life is left. Fine for now; keep backups."
+    if "warn" in status:
+        return "warn", "Keep an eye on it", "Its own health check gives a warning."
+    if not health and life is None:
+        return "unknown", "No health data", "This drive gives no SMART data to the sensor reader."
+    if life is not None:
+        return "good", "Healthy", f"{life:.0f} % of its rated life left, and no bad sectors."
+    return "good", "Healthy", "No bad, pending or unreadable sectors."
+
+
+def drive_health(snap):
+    """[{"n", "title", "letters", "kind", "level", "headline", "text", "life", "used", "age", "facts"}],
+    one per drive Windows or the sensor reader knows, by drive number."""
+    if not isinstance(snap, dict):
+        return []
+    w = (snap.get("windows") or {}).get("latest") or {}
+    sensors = snap.get("sensors") or {}
+    r = sensors.get("reading") or {}
+    disks = w.get("disks") or {}
+    volumes = w.get("volumes") or {}
+    infos = {str(k): v for k, v in (r.get("drives") or {}).items()}
+    out = []
+    for n in sorted(set(map(str, disks)) | set(infos), key=lambda k: int(k) if k.isdigit() else 99):
+        disk, info = disks.get(n) or {}, infos.get(n)
+        letters = list(disk.get("letters") or [])
+        health = (info or {}).get("health") or {}
+        kind = "" if not health else ("NVMe SSD" if health.get("nvme") else "SSD" if health.get("ssd") else "Hard disk")
+        level, headline, text = verdict(info, sensors.get("state") == "on")
+        total = sum((volumes.get(x) or {}).get("total") or 0 for x in letters)
+        free = sum((volumes.get(x) or {}).get("free") or 0 for x in letters)
+        facts = []
+        if info:
+            raw = health.get("raw") or {}
+            temp = _num(info.get("temp"))
+            if temp is not None:
+                facts.append(["Temperature", f"{temp:.0f} °C"])
+            hours = _num(info.get("hours"))
+            if hours is not None:
+                facts.append(["Powered on", f"{hours:,.0f} h ({hours / 24 / 365:.1f} years)" if hours >= 24 * 365
+                              else f"{hours:,.0f} h ({hours / 24:.0f} days)"])
+            cycles = _num(info.get("cycles"))
+            if cycles is not None:
+                facts.append(["Times switched on", f"{cycles:,.0f}"])
+            if _tb(info.get("written")):
+                facts.append(["Written", _tb(info.get("written"))])
+            if _tb(info.get("read")):
+                facts.append(["Read", _tb(info.get("read"))])
+            for attribute, label in ((5, "Swapped sectors"), (196, "Swap events"), (197, "Pending sectors"),
+                                     (198, "Unreadable sectors")):
+                v = _count(raw, attribute)
+                if v is not None:
+                    facts.append([label, f"{v:,}"])
+        if total:
+            facts.append(["Space used", f"{(total - free) / 1e9:,.0f} of {total / 1e9:,.0f} GB"])
+        out.append({"n": n, "title": (info or {}).get("name") or f"Drive {n}", "letters": letters, "kind": kind,
+                    "level": level, "headline": headline, "text": text, "life": _num((info or {}).get("life")),
+                    "used": (total - free) / total * 100 if total else None,
+                    "age": _num((info or {}).get("age")), "facts": facts})
+    return out
