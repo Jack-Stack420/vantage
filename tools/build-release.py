@@ -4,12 +4,16 @@ Makes release\\Vantage-<version>.zip (and a .sha256 file next to it) from the la
 nothing that isn't committed can end up in it: no data\\ folder, no logs, no PresentMon download, no local files. Only what a
 user needs to run Vantage goes in (no tests, no notes for developers). It refuses to build from a working tree with uncommitted
 changes, so the zip always matches a commit. It changes nothing in git and sends nothing anywhere.
+
+Every file time in the zip is the commit's time in UTC, whatever the PC's time zone: zip times carry no zone, so local ones would
+give the builder's zone away. The finished zip is checked for this, and deleted if any time is off.
 """
 import hashlib
 import os
 import subprocess
 import sys
 import zipfile
+from datetime import datetime, timezone
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "release")
@@ -24,7 +28,33 @@ PRESENTMON_NOTE = ("Put PresentMon-2.6.1-x64.exe here, from\r\n"
 
 
 def git(*args):
-    return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True, check=True).stdout
+    """Always in UTC: `git archive` writes the zip's file times in the time zone it runs in."""
+    return subprocess.run(["git", *args], cwd=ROOT, env={**os.environ, "TZ": "UTC"}, capture_output=True, text=True,
+                          check=True).stdout
+
+
+def commit_time():
+    """The last commit's time in UTC as a zip holds it (whole 2 seconds)."""
+    t = datetime.fromtimestamp(int(git("log", "-1", "--format=%ct", "HEAD")), timezone.utc)
+    return (t.year, t.month, t.day, t.hour, t.minute, t.second // 2 * 2)
+
+
+def build(path, name):
+    """Writes the last commit's release zip to `path`, everything in it under the folder `name`; returns the entries' names."""
+    when = commit_time()
+    git("archive", "--format=zip", f"--prefix={name}/", "-o", path, "HEAD", "--", *INCLUDE)
+    note = zipfile.ZipInfo(f"{name}/tools/presentmon/PUT-PRESENTMON-HERE.txt", when)
+    note.compress_type = zipfile.ZIP_DEFLATED
+    note.external_attr = 0o644 << 16
+    with zipfile.ZipFile(path, "a") as z:
+        z.writestr(note, PRESENTMON_NOTE)
+    with zipfile.ZipFile(path) as z:
+        entries = z.infolist()
+    wrong = [e.filename for e in entries if e.date_time != when]
+    if wrong:
+        os.remove(path)
+        sys.exit(f"File times that aren't the commit's time in UTC: {', '.join(wrong[:5])}. The zip was deleted.")
+    return [e.filename for e in entries]
 
 
 def main():
@@ -40,10 +70,7 @@ def main():
     path = os.path.join(OUT, name + ".zip")
     if os.path.exists(path):
         os.remove(path)
-    git("archive", "--format=zip", f"--prefix={name}/", "-o", path, "HEAD", "--", *INCLUDE)
-    with zipfile.ZipFile(path, "a", zipfile.ZIP_DEFLATED) as z:
-        z.writestr(f"{name}/tools/presentmon/PUT-PRESENTMON-HERE.txt", PRESENTMON_NOTE)
-        names = z.namelist()
+    names = build(path, name)
     digest = hashlib.sha256(open(path, "rb").read()).hexdigest()
     with open(path + ".sha256", "w", encoding="ascii", newline="\n") as f:
         f.write(f"{digest}  {name}.zip\n")

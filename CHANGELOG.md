@@ -7,6 +7,11 @@ middle number (0.13.1 -> 0.14.0), a fix the last one (0.14.0 -> 0.14.1). Commits
 The versions up to 0.14.0 were worked out afterwards from the git history (the commit is in brackets); the app itself said
 0.1.0 all that time.
 
+## 0.17.2 - 2026-12-23
+- Privacy: the release zip's file times are always the commit's time in UTC. `tools\build-release.py` used the PC's own time zone
+  before; now it also checks the finished zip and deletes it if a time is off. The same commit gives the same zip on any PC.
+  Vantage itself looks and works the same.
+
 ## 0.17.1 - 2026-12-22
 - README screenshots of the Overview and Overlay screens (`docs\screenshots\`), from the self-test's made-up demo readings. The
   release zip has them too, so its README shows them.

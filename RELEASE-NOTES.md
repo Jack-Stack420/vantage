@@ -1,14 +1,21 @@
-# Vantage 0.17.1: release notes
+# Vantage 0.17.2: release notes
 
-The first version packaged for other people. Vantage stays below 1.0 until it is published; the full list of changes is in
-`CHANGELOG.md`.
+A small release: only the way the release zip is built has changed, Vantage itself looks and works the same as 0.17.1. The full
+list of changes is in `CHANGELOG.md`.
+
+## New in 0.17.2
+- The release zip's file times are always the commit's time in UTC, whatever PC builds it, and the build script checks this.
+- A new test for the zip: UTC times, only the files meant to be in it, and nothing personal.
+
+Updating from 0.17.1 is optional. To update: quit Vantage (tray icon > Quit), unpack this zip and copy your old `data` folder
+(settings and history) into the new one. The admin setup doesn't need to be run again.
 
 ## What Vantage is
 A Windows system monitor built for gaming: live FPS with 1% lows and frame times, an in-game overlay, temperatures, fans,
 memory, drives, network, sensor history, drive health, alerts, a mini panel and tray temperatures, in 11 themes. It only reads,
 injects nothing into games and uses no network.
 
-## New in this first release (0.17.0 and 0.17.1)
+## In the first public release (0.17.0 and 0.17.1)
 - MIT licence and third-party notices.
 - A README for new users: requirements, install, the one-time admin setup explained step by step, uninstall, how to report bugs.
 - This zip, built from a commit with only what is needed to run Vantage.
@@ -31,4 +38,4 @@ injects nothing into games and uses no network.
 - PresentMon, LibreHardwareMonitor and PawnIO are not included; you download them from their makers.
 
 ## Check the download
-The `.sha256` file next to the zip holds its SHA256 checksum. In PowerShell: `Get-FileHash .\Vantage-0.17.1.zip`.
+The release page on GitHub shows the zip's SHA256 checksum. In PowerShell: `Get-FileHash .\Vantage-0.17.2.zip`.
