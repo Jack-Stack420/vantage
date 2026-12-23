@@ -6,6 +6,10 @@ Vantage shows live FPS with 1% lows and frame times, a small in-game overlay, CP
 memory, drives, network, a sensor history and drive health, in a dark window with a purple accent (or one of ten other
 themes). It only reads: it never injects anything into a game, never overclocks, and never sends anything over the network.
 
+[![Looping preview of the Vantage promo video: the in-game overlay over a demo game, the Overview screen, why the GPU is slowing down, and a few of the 11 themes](https://raw.githubusercontent.com/Jack-Stack420/vantage/main/docs/vantage-promo-preview.webp)](https://youtu.be/i_E2KSm-R0Y)
+
+[Watch the 30-second video (with sound)](https://youtu.be/i_E2KSm-R0Y)
+
 ## Install
 1. Download **`Vantage-0.18.0-windows.zip`** from the
    **[Releases page](https://github.com/Jack-Stack420/vantage/releases/latest)**.
