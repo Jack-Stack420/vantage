@@ -28,6 +28,8 @@ import subprocess
 import threading
 import time
 
+from . import ROOT
+
 SYSTEM32 = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32")
 HELPER = os.path.join(os.environ.get("ProgramFiles", r"C:\Program Files"), "Vantage", "power-helper.ps1")
 STATE = os.path.join(os.environ.get("ProgramData", r"C:\ProgramData"), "Vantage", "power.json")
@@ -35,7 +37,7 @@ POWERCFG = os.path.join(SYSTEM32, "powercfg.exe")
 POWERSHELL = os.path.join(SYSTEM32, "WindowsPowerShell", "v1.0", "powershell.exe")
 # the setup command shown when the helper is missing: this copy of Vantage's own folder, wherever it was unpacked
 SETUP = ('powershell -ExecutionPolicy Bypass -File "'
-         + os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools", "setup-vantage.ps1") + '"')
+         + os.path.join(ROOT, "tools", "setup-vantage.ps1") + '"')
 ACTIONS = ("gpu-limit", "gpu-reset", "cpu-max", "cpu-reset", "reset-all")
 WITH_VALUE = ("gpu-limit", "cpu-max")
 CPU_MIN = 50  # the lowest maximum processor state offered (the helper has the same floor)

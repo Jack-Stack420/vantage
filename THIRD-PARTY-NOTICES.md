@@ -29,8 +29,23 @@ not sold on their own. Vantage never installs them; it only reads them from its 
 "Plex" and "Orbitron" are Reserved Font Names: Vantage uses those fonts unmodified and under their own names, as the licence
 requires.
 
+## Shipped in the Windows download only: Python and libraries
+The download with `Vantage.exe` has these packed in, unchanged, so nobody has to install them. The
+full licence text of each is in its `licenses` folder. The source zip has none of them.
+
+| Program | Used for | Licence | Licence file |
+| --- | --- | --- | --- |
+| Python 3.15, with the libraries it comes with (OpenSSL, SQLite, libffi and others; Microsoft's Visual C++ runtime) | runs Vantage | PSF License; the others under their own licences | `Python.txt` |
+| pywebview, with Microsoft's WebView2 SDK libraries (`Microsoft.Web.WebView2.*.dll`, `WebView2Loader.dll`) | the main window | BSD-3-Clause, both | `pywebview.txt`, `webview2-sdk.txt` |
+| pythonnet, clr_loader, bottle | used by pywebview | MIT | `pythonnet.txt`, `clr_loader.txt`, `bottle.txt` |
+| proxy_tools (2013 Armin Ronacher, 2014 Jonathan Tushman) | used by pywebview | BSD-2-Clause (its own licence file; its package page says MIT) | `proxy_tools.txt` |
+| cffi, pycparser, typing_extensions | used by the above | MIT, BSD-3-Clause, PSF License | `cffi.txt`, `pycparser.txt`, `typing_extensions.txt` |
+| pywin32 | tray, overlay, mini panel, Windows calls | PSF License | `pywin32.txt` |
+| psutil | memory, processes, drives | BSD-3-Clause | `psutil.txt` |
+| PyInstaller's starter program | `Vantage.exe` itself | GPL-2.0 with an exception that allows shipping it with any program | `pyinstaller.txt` |
+
 ## Not shipped: installed or downloaded by you
-Vantage does not include any of these. You install or download them yourself from their makers, under their own licences;
+Vantage does not include any of these (Python and its packages: only the source zip leaves them out). You install or download them yourself from their makers, under their own licences;
 Vantage's setup only copies them, on your own PC, from where you put them to `C:\Program Files\Vantage`.
 
 | Program | Used for | Licence | Where to get it |
@@ -38,10 +53,10 @@ Vantage's setup only copies them, on your own PC, from where you put them to `C:
 | Intel PresentMon 2.6.1 (console exe) | FPS and frame times | MIT | https://github.com/GameTechDev/PresentMon |
 | LibreHardwareMonitor library (`LibreHardwareMonitorLib.dll` and the DLLs that come with it: HidSharp, BlackSharp.Core, RAMSPDToolkit-NDD, DiskInfoToolkit, System.*) | CPU, board, memory and drive temperatures and fans | MPL-2.0 (the library); its bundled DLLs under their own licences (Apache-2.0, MIT and others) | https://github.com/LibreHardwareMonitor/LibreHardwareMonitor |
 | PawnIO driver | the driver LibreHardwareMonitor reads the chips through | its own terms (the signed installer is listed as freeware) | https://pawnio.eu/ |
-| Python 3.15 | runs Vantage | PSF License | https://www.python.org/ |
-| pywebview (and pythonnet, clr_loader, bottle, proxy_tools, which it installs) | the main window | BSD-3-Clause (pywebview); MIT (the others) | https://pypi.org/project/pywebview/ |
-| pywin32 | tray, overlay, mini panel, Windows calls | PSF License | https://pypi.org/project/pywin32/ |
-| psutil | memory, processes, drives | BSD-3-Clause | https://pypi.org/project/psutil/ |
+| Python 3.15 (source zip only) | runs Vantage | PSF License | https://www.python.org/ |
+| pywebview (and pythonnet, clr_loader, bottle, proxy_tools, which it installs; source zip only) | the main window | BSD-3-Clause (pywebview); BSD-2-Clause (proxy_tools); MIT (the others) | https://pypi.org/project/pywebview/ |
+| pywin32 (source zip only) | tray, overlay, mini panel, Windows calls | PSF License | https://pypi.org/project/pywin32/ |
+| psutil (source zip only) | memory, processes, drives | BSD-3-Clause | https://pypi.org/project/psutil/ |
 | Microsoft Edge WebView2 Runtime | draws the main window | Microsoft's terms | part of Windows 11 |
 | NVIDIA driver (NVML, `nvidia-smi`) | GPU readings and the GPU power cap | NVIDIA's terms | your graphics driver |
 

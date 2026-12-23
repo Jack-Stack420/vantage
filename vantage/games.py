@@ -52,10 +52,10 @@ NOT_GAMES = {
     "steam.exe", "steamwebhelper.exe", "epicgameslauncher.exe", "galaxyclient.exe", "battle.net.exe",
     "eadesktop.exe", "origin.exe", "upc.exe", "riotclientservices.exe", "riotclientux.exe", "xboxpcapp.exe",
     "gamebar.exe", "discord.exe", "nvidia app.exe", "nvcontainer.exe", "nzxt cam.exe",
-    # Windows, video, Vantage (Python) and tools
+    # Windows, video, Vantage (its own exe, or Python) and tools
     "explorer.exe", "dwm.exe", "applicationframehost.exe", "searchhost.exe", "startmenuexperiencehost.exe",
     "shellexperiencehost.exe", "lockapp.exe", "taskmgr.exe", "vlc.exe", "mpc-hc64.exe", "mpc-be64.exe",
-    "python.exe", "pythonw.exe", "llama-server.exe", "ollama.exe", "ollama app.exe", "conhost.exe",
+    "vantage.exe", "python.exe", "pythonw.exe", "llama-server.exe", "ollama.exe", "ollama app.exe", "conhost.exe",
     "windowsterminal.exe", "code.exe", "claude.exe"}
 BIN = 0.1  # ms: the 1 % low histogram's step
 TOP_MS = 1000.0  # longer frames count as this

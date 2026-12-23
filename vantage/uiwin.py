@@ -16,9 +16,9 @@ import time
 import traceback
 import winreg
 
-from . import DATA, NAME, ROOT, icon, link, screens, themes, winstyle
+from . import DATA, FROZEN, NAME, RES, icon, link, screens, themes, winstyle
 
-PAGE = os.path.join(ROOT, "vantage", "ui", "index.html")
+PAGE = os.path.join(RES, "vantage", "ui", "index.html")
 STORAGE = os.path.join(DATA, "webview2")
 SIZE, MIN_SIZE = (1280, 820), (960, 640)
 LOAD_TIMEOUT = 20.0
@@ -47,6 +47,9 @@ def problem():
         import clr  # noqa: F401  (pythonnet, which pywebview draws its window with)
         import webview  # noqa: F401
     except Exception as e:
+        if FROZEN:
+            return (f"Part of Vantage's window could not be loaded ({type(e).__name__}: {e}). Unpack the whole download "
+                    "again into a new folder and start Vantage.exe there.")
         return (f"pywebview is not installed for this Python ({type(e).__name__}). In PowerShell run:  "
                 "python -m pip install --user pywebview")
     if not webview2_version():

@@ -7,6 +7,8 @@
     python vantage.py --cost [s]   watch the running Vantage's own CPU and memory for s seconds (default 60), by
                                    part; read only, saved in data\\logs\\cost-<time>.txt
     python vantage.py --ui         the window process; the core starts it, not you
+
+The packaged Vantage.exe (tools\\build-exe.py) takes the same words; add  | Out-Host  in PowerShell to see what it prints.
 """
 import sys
 
@@ -50,6 +52,12 @@ def main(argv):
             return 1
         report, code, output = run_selftest()
         ok = bool(report) and report.get("ok") and code == 0
+        from vantage import FROZEN
+        if FROZEN:  # also that everything Vantage loads only when needed is in the package
+            from vantage import packaged
+            missing = packaged.problems()
+            print("package complete" if not missing else "package: " + "; ".join(missing))
+            ok = ok and not missing
         if report:
             for line in report.get("lines", []):
                 print(line)

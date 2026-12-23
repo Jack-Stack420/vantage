@@ -1,7 +1,8 @@
 """Start with Windows: a Vantage shortcut in the user's own Startup folder, made only when the user switches
 it on in Settings (off by default: nothing here runs by itself).
 
-The shortcut starts `pythonw.exe vantage.py --tray` (the tray icon, no window, no console). There is no
+The shortcut starts `pythonw.exe vantage.py --tray` (the tray icon, no window, no console), or `Vantage.exe --tray`
+when this is the packaged Vantage. There is no
 setting for this: the shortcut being there *is* the setting, so it can be seen and removed in Explorer too
 (shell:startup). Vantage only ever makes or removes its own `Vantage.lnk`, one that points at this folder's
 vantage.py; a different file of that name is left alone and reported. No registry Run key, no scheduled
@@ -15,7 +16,7 @@ only ever changes the icon of a Vantage.lnk that starts this folder's vantage.py
 import os
 import sys
 
-from . import NAME, ROOT, icon
+from . import FROZEN, NAME, ROOT, icon
 
 LINK_NAME = f"{NAME}.lnk"
 SCRIPT = os.path.join(ROOT, "vantage.py")
@@ -63,6 +64,8 @@ def _ours(path):
     if not found:
         return False
     target, args = found
+    if FROZEN:
+        return os.path.normcase(os.path.realpath(target)) == os.path.normcase(os.path.realpath(sys.executable))  # (short names)
     return os.path.basename(target).lower() in ("pythonw.exe", "python.exe") \
         and os.path.normcase(os.path.normpath(SCRIPT)) in os.path.normcase(args)
 
@@ -124,7 +127,7 @@ def enable(where=None, icon_path=icon.ICON):
     try:
         link = _shell().CreateShortcut(now["path"])
         link.TargetPath = pythonw()
-        link.Arguments = f'"{SCRIPT}" {ARGS}'
+        link.Arguments = ARGS if FROZEN else f'"{SCRIPT}" {ARGS}'
         link.WorkingDirectory = ROOT
         link.Description = f"{NAME} in the notification area"
         if os.path.isfile(icon_path):

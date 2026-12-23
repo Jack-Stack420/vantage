@@ -5,7 +5,7 @@ import subprocess
 import sys
 import time
 
-from . import LOGS, ROOT
+from . import FROZEN, LOGS, ROOT
 
 UI_LOG = os.path.join(LOGS, "ui.log")
 UI_LOG_MAX = 1_000_000  # bytes; started afresh above this
@@ -14,7 +14,7 @@ CREATE_NO_WINDOW = 0x08000000
 
 def launch(env, extra=(), log_path=UI_LOG):
     """The started Popen. env: the environment with link.Server.env() in it. log_path None: its output is piped."""
-    cmd = [sys.executable, os.path.join(ROOT, "vantage.py"), "--ui", *extra]
+    cmd = [sys.executable, *([] if FROZEN else [os.path.join(ROOT, "vantage.py")]), "--ui", *extra]
     if log_path:
         os.makedirs(os.path.dirname(log_path), exist_ok=True)
         try:

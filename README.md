@@ -6,6 +6,19 @@ Vantage shows live FPS with 1% lows and frame times, a small in-game overlay, CP
 memory, drives, network, a sensor history and drive health, in a dark window with a purple accent (or one of ten other
 themes). It only reads: it never injects anything into a game, never overclocks, and never sends anything over the network.
 
+## Install
+1. Download **`Vantage-0.18.0-windows.zip`** from the
+   **[Releases page](https://github.com/Jack-Stack420/vantage/releases/latest)**.
+2. Right-click the zip > **Extract All** > **Extract**.
+3. Open the extracted folder, then the `Vantage-0.18.0` folder in it.
+4. Double-click **`Vantage.exe`**. Done: no Python, no installer.
+
+**Windows says "Windows protected your PC"?** Click **More info**, then **Run anyway**. Windows shows this because Vantage isn't
+code signed; do this only with the zip from the Releases page above.
+
+CPU temperatures, fans and FPS need an optional [one-time admin setup](#one-time-admin-setup-temperatures-fans-and-fps). Everything
+else works right away.
+
 ![The Overview screen: CPU, GPU, memory and FPS cards, temperatures, fans, drives and network](docs/screenshots/overview.png)
 
 ![The Overlay screen: the in-game overlay's corner, contents, size and background, with a preview over a game scene](docs/screenshots/overlay.png)
@@ -31,8 +44,9 @@ themes). It only reads: it never injects anything into a game, never overclocks,
 
 ## System requirements
 - Windows 11 64-bit (Windows 10 works, without the coloured title bar)
-- [Python 3.15](https://www.python.org/downloads/windows/) (the version Vantage is tested with; older versions are untested)
-- The Python packages `pywebview`, `pywin32` and `psutil`
+- No Python needed for the download with `Vantage.exe`. To run it from the source instead:
+  [Python 3.15](https://www.python.org/downloads/windows/) (the version Vantage is tested with; older versions are untested) and
+  the packages `pywebview`, `pywin32` and `psutil`
 - Microsoft Edge WebView2 Runtime (already part of Windows 11; on Windows 10 get it from Microsoft if the window stays blank)
 - An NVIDIA graphics card and driver for GPU readings and the GPU power cap (other GPUs: no GPU readings)
 - For CPU, board and drive temperatures and fans (optional): [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor)
@@ -40,20 +54,17 @@ themes). It only reads: it never injects anything into a game, never overclocks,
 - For FPS (optional): Intel's [PresentMon](https://github.com/GameTechDev/PresentMon) 2.6.1 console program
 - Administrator rights once, for the setup below
 
-## Install
-1. **Install Python 3.15** from python.org (tick "Add python.exe to PATH" in the installer).
-2. **Install the packages.** In a normal (not admin) PowerShell:
-
-   ```powershell
-   python -m pip install --user pywebview pywin32 psutil
-   ```
-3. **Unpack Vantage** from the release zip into a folder you own, for example `C:\Apps\Vantage`. Not under
-   `C:\Program Files`: Vantage keeps its settings and history in a `data` folder next to itself and needs to write there.
-4. **Start it**: double-click `Start Vantage.bat`. For a desktop icon, right-click `Start Vantage.bat` > Show more options >
-   Send to > Desktop (create shortcut).
-
-That's enough for GPU readings, memory, drives, network, the overlay, the mini panel and History. Temperatures of the CPU and
-board, fans, and FPS need the one-time admin setup below.
+## Good to know
+- **Where to keep it**: move the whole `Vantage-0.18.0` folder anywhere you own, for example to `C:\Apps\Vantage`, but not under
+  `C:\Program Files`: Vantage keeps its settings and history in a `data` folder next to itself. Keep `_internal` beside `Vantage.exe`.
+- **Desktop icon**: right-click `Vantage.exe` > Show more options > Send to > Desktop (create shortcut).
+- **Checking the download**: `Get-FileHash .\Vantage-0.18.0-windows.zip` in PowerShell shows the SHA256, which should match the
+  release page.
+- **Smart App Control** (Windows 11), if it is on, may block programs that aren't code signed, with no "Run anyway". Then run
+  Vantage from the source (below).
+- **Updating**: quit the old Vantage first (tray icon > Quit), unpack the new version into a new folder and copy your old `data`
+  folder into it. If **Start with Windows** was on, switch it off in the old version first and on again in the new one.
+- **One copy at a time**: two running copies share the sensor reader, and the one that quits stops it for the other.
 
 ## One-time admin setup (temperatures, fans and FPS)
 Reading the CPU and motherboard sensors needs a driver and admin rights, and so does listening to Windows' frame events for
@@ -96,6 +107,16 @@ What the setup does, and nothing more:
 The readers only read. PresentMon listens to Windows' own frame events; nothing is injected into or hooked onto a game.
 Run the setup again after updating LibreHardwareMonitor or PawnIO.
 
+## Run from the source, with Python
+You don't need this if you use `Vantage.exe`.
+1. Install Python 3.15 from python.org (tick "Add python.exe to PATH" in the installer).
+2. In a normal (not admin) PowerShell:
+
+   ```powershell
+   python -m pip install --user pywebview pywin32 psutil
+   ```
+3. Unpack the source zip (`Vantage-0.18.0.zip` on the Releases page) and double-click `Start Vantage.bat`.
+
 ## Using it
 - **Ctrl+Alt+V** shows Vantage (or hides it if it is in front), even in a game. **Ctrl+Alt+O** toggles the overlay,
   **Ctrl+Alt+M** the mini panel. Change them in Settings > Hotkeys.
@@ -106,8 +127,9 @@ Run the setup again after updating LibreHardwareMonitor or PawnIO.
   Gaming > Always a game. True exclusive fullscreen covers any overlay; borderless and windowed games don't.
 - Everything Vantage writes stays in its own `data` folder: settings, logs, and `history.db` (each minute's readings for 30
   days, about 1-2 MB a day, and one row per game played).
-- `python vantage.py --selftest` opens the window, checks every screen and closes; it changes nothing.
-- `python vantage.py --cost [seconds]` (default 60) reports how much CPU and memory the running Vantage itself uses, by part.
+- In PowerShell, in Vantage's folder, `.\Vantage.exe --selftest | Out-Host` (from the source: `python vantage.py --selftest`)
+  opens the window, checks every screen and closes; it changes nothing.
+- `.\Vantage.exe --cost [seconds] | Out-Host` (from the source: `python vantage.py --cost [seconds]`; default 60) reports how much CPU and memory the running Vantage itself uses, by part.
 
 ## Uninstall
 1. In Settings, switch off **Start with Windows** (or delete `Vantage.lnk` from your Startup folder: Win+R, `shell:startup`).
@@ -133,7 +155,9 @@ PC's name).
 ## Development
 - Tests: `python tests\test_step1.py` to the last `tests\test_step*.py` (each also with `--quick`), then
   `python vantage.py --selftest`. They use fake readings and fake `nvidia-smi` / `powercfg`; none changes a hardware setting.
-- Release zip: `python tools\build-release.py` builds `release\Vantage-<version>.zip` from the last commit.
+- Source zip: `python tools\build-release.py` builds `release\Vantage-<version>.zip` from the last commit.
+- Windows download: `python tools\build-exe.py` builds `release\Vantage-<version>-windows.zip` with `Vantage.exe` from the last
+  commit, with PyInstaller. The top of that file says how to set it up once.
 - What changed in each version: `CHANGELOG.md`.
 
 ## License

@@ -7,6 +7,15 @@ middle number (0.13.1 -> 0.14.0), a fix the last one (0.14.0 -> 0.14.1). Commits
 The versions up to 0.14.0 were worked out afterwards from the git history (the commit is in brackets); the app itself said
 0.1.0 all that time.
 
+## 0.18.0 - 2026-12-23
+- **Vantage.exe**: a Windows download that needs no Python and no packages: unpack it and double-click `Vantage.exe`. Everything
+  works as before, also Start with Windows and the optional admin setup (`tools\setup-vantage.ps1`, in the download). It holds a
+  short `READ ME FIRST.txt` and the licence texts of everything packed in.
+- README: installing comes first, in four steps; the optional admin setup and running from the source are further down.
+- `python tools\build-exe.py` builds it from the last commit with PyInstaller, every time in UTC, and searches every file for
+  names and folders of the PC it was built on, also inside the packed parts.
+- Running from the source with Python works as before.
+
 ## 0.17.2 - 2026-12-23
 - Privacy: the release zip's file times are always the commit's time in UTC. `tools\build-release.py` used the PC's own time zone
   before; now it also checks the finished zip and deletes it if a time is off. The same commit gives the same zip on any PC.

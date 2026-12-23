@@ -14,14 +14,16 @@ A part the user can't read without admin (rare) is shown as "not readable".
 """
 import json
 import os
+import sys
 import time
 
-from . import LOGS, ROOT
+from . import FROZEN, LOGS, ROOT
 
 SCRIPT = os.path.normcase(os.path.join(ROOT, "vantage.py"))
+EXE = os.path.normcase(os.path.abspath(sys.executable)) if FROZEN else None  # the packaged Vantage.exe
 PARTS = ("core", "window", "sensor reader", "FPS reader")
 PRESENTMON = "presentmon-2.6.1-x64.exe"
-PYTHONS = ("python.exe", "pythonw.exe")
+PYTHONS = ("vantage.exe",) if FROZEN else ("python.exe", "pythonw.exe")  # what Vantage runs as
 SECONDS = (10, 600)  # what --cost accepts; default 60
 
 
@@ -41,12 +43,15 @@ def reader_pids():
 
 
 def vantage_role(args):
-    """"core" / "window" for a python command line running Vantage's own vantage.py (an absolute path: _processes
-    resolves a relative one against that process's own folder), else None. --cost,
+    """"core" / "window" for a command line running this Vantage: its Vantage.exe, or python with its own
+    vantage.py (an absolute path: _processes resolves a relative one against that process's own folder), else None. --cost,
     --readings and --selftest runs are tools, not Vantage (the self-test's window is a window)."""
     args = [str(a) for a in args or []]
-    script = next((i for i, a in enumerate(args)
-                   if a.lower().endswith(".py") and os.path.isabs(a) and os.path.normcase(os.path.normpath(a)) == SCRIPT), None)
+    if EXE:
+        script = 0 if args and os.path.normcase(os.path.normpath(args[0])) == EXE else None
+    else:
+        script = next((i for i, a in enumerate(args)
+                       if a.lower().endswith(".py") and os.path.isabs(a) and os.path.normcase(os.path.normpath(a)) == SCRIPT), None)
     if script is None:
         return None
     flags = set(args[script + 1:])
@@ -211,14 +216,14 @@ def run(seconds=60, write=True, out=print):
         parts = find(_processes(psutil), reader_pids())
         watch.look(now, parts, _usage(psutil, parts))
         if watch.looks == 1 and "core" not in parts.values():
-            out("Vantage isn't running (no vantage.py core found). Start it, then run this again.")
+            out("Vantage isn't running (its core wasn't found). Start it, then run this again.")
             return 1
         if now - start >= seconds:
             break
         time.sleep(max(0.05, 1.0 - (time.time() - now)))
     report = watch.report(threads)
     if not report["core"]["seen"]:
-        out("Vantage isn't running (no vantage.py core found). Start it, then run this again.")
+        out("Vantage isn't running (its core wasn't found). Start it, then run this again.")
         return 1
     text = lines(report, watch.t1 - watch.t0, threads, time.strftime("%Y-%m-%d %H:%M"))
     for line in text:

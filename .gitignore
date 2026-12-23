@@ -15,3 +15,5 @@ logs/
 *.key
 # Release zips built by tools\build-release.py (never in git; a release is uploaded by the user)
 release/
+# The packaging environment (tools\build-exe.py)
+.venv-build/
