@@ -17,3 +17,9 @@ logs/
 release/
 # The packaging environment (tools\build-exe.py)
 .venv-build/
+# Developer notes: kept outside this repo
+CLAUDE.md
+CLAUDE.local.md
+AGENTS.md
+HANDOFF.md
+docs/history.md
