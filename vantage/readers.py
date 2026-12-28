@@ -1,9 +1,9 @@
-"""The readers, sampled once a second on one background thread in the core: the GPU (NVML, Get calls only),
+"""The readers, sampled once a second on one background thread in the core: the graphics cards (cards.py),
 Windows' own counters, and the sensor reader's file. Each part fails on its own: a missing driver or
 an absent sensor task only shows as that part's error, the rest carries on.
 
 snapshot() is plain data (dicts, lists, numbers, strings), safe to send over the link:
-    {"t", "gpu": GpuReader.data(), "windows": WindowsReader.data(), "sensors": {"state", "detail", "reading"},
+    {"t", "gpu": cards.Cards.data(), "windows": WindowsReader.data(), "sensors": {"state", "detail", "reading"},
      "game": games.GameWatcher.view() or None (the watcher runs on its own thread; this only asks it)}
 Each sample also goes into `recent` (the last 10 minutes, in memory, for the Overview's graphs), into
 `hardware` (min / max of every sensor and the GPU's slowdown reasons, in memory, for the Hardware screen)
@@ -24,6 +24,8 @@ LINK_SECS = 10.0   # the GPU's PCIe link
 
 
 class GpuReader:
+    """One NVIDIA card (NVML, Get calls only)."""
+
     def __init__(self, open_device=gpu_mod.Nvml):
         self.open_device = open_device
         self.device = None
@@ -80,6 +82,7 @@ class WindowsReader:
         self._volumes = {}
         self._kinds = []
         self._boot = None
+        self._machine = None
         self._disk_count = None
 
     def step(self, t):
@@ -87,6 +90,7 @@ class WindowsReader:
             self.source = self.open_source()
             self._kinds = self.source.cores()
             self._boot = self.source.boot_time()
+            self._machine = self.source.machine()
         c = self.source.counters()
         if self._disk_count is not None and len(c["disks"]) != self._disk_count:
             self.source.rebuild()  # a drive came or went
@@ -112,6 +116,7 @@ class WindowsReader:
             "volumes": {k: {"total": v[0], "free": v[1]} for k, v in sorted(self._volumes.items())},
             "net": self._net_rates(t),
             "uptime": None if self._boot is None else max(0.0, t - self._boot),
+            "machine": self._machine, "battery": self.source.battery(),
         }
         self.error = None
 
@@ -152,7 +157,10 @@ class Readers:
         if windows is None:
             from .winperf import WindowsSource  # the real one; tests pass a fake
             windows = WindowsReader(WindowsSource)
-        self.gpu = gpu or GpuReader()
+        if gpu is None:
+            from .cards import Cards
+            gpu = Cards()
+        self.gpu = gpu
         self.windows = windows
         self.switch = switch
         self.interval, self.clock = interval, clock
@@ -192,6 +200,10 @@ class Readers:
 
     def step(self, t):
         """One sample of every part; one that fails shows its error and is tried again next time."""
+        try:
+            self.gpu.game_pid = self.games.pid() if self.games is not None else None
+        except Exception:
+            self.gpu.game_pid = None
         for part in (self.gpu, self.windows):
             try:
                 part.step(t)
@@ -255,15 +267,17 @@ def demo_snapshot(t, playing=False):
     """Fixed made-up readings in the real snapshot's shape, for the self-test (which has no readers).
     tests\\test_step3.py checks the shape matches a real snapshot. playing: a made-up game is running."""
     gb = 1024 ** 3
-    return {
-        "t": t, "demo": True,
-        "gpu": {"latest": {"temp": 52, "power": 61.5, "limit": 160.0, "gfx": 1410, "mem": 8000, "fan": 38,
+    card = {"latest": {"temp": 52, "power": 61.5, "limit": 160.0, "gfx": 1410, "mem": 8000, "fan": 38,
                            "util": 34, "vram_used": int(2.4 * gb), "reasons": 0x4,
                            "reason_names": ["power limit"], "hardware_slowdown": False},
-                "detail": {"name": "Demo GPU", "vram": 12 * gb, "driver": "0.0", "max_gfx": 2000, "max_mem": 8000,
+            "detail": {"name": "Demo GPU", "vram": 12 * gb, "driver": "0.0", "max_gfx": 2000, "max_mem": 8000,
                            "default_limit": 250.0, "min_limit": 100.0, "max_limit": 250.0, "slow_temp": 95,
-                           "pcie_max": [4, 16], "fans": 2, "link": [4, 16], "fan_speeds": [[38, 1210], [38, 1190]]},
-                "error": None},
+                           "pcie_max": [4, 16], "fans": 2, "link": [4, 16], "fan_speeds": [[38, 1210], [38, 1190]],
+                       "integrated": False, "maker": "NVIDIA", "notes": [], "index": 0},
+            "error": None}
+    return {
+        "t": t, "demo": True,
+        "gpu": dict(card, all=[dict(card, id="0000:01:00.0")], game=None),
         "windows": {"latest": {
             "cpu": {"total": 21.0, "threads": [21.0] * 16, "kinds": [], "clock": 4200.0, "base": 3000.0},
             "memory": {"total": 64 * gb, "available": 50 * gb, "used": 14 * gb, "cached": 9 * gb,
@@ -272,7 +286,8 @@ def demo_snapshot(t, playing=False):
             "disks": {"0": {"letters": ["C:"], "busy": 4.0, "read": 1.5e6, "write": 3.1e5},
                       "1": {"letters": ["D:"], "busy": 0.0, "read": 0.0, "write": 0.0}},
             "volumes": {"C:": {"total": 2000e9, "free": 900e9}, "D:": {"total": 4000e9, "free": 2500e9}},
-            "net": {"adapter": "demo", "down": 1.9e6, "up": 2.4e5}, "uptime": 7200.0}, "error": None},
+            "net": {"adapter": "demo", "down": 1.9e6, "up": 2.4e5}, "uptime": 7200.0,
+            "machine": {"kind": "desktop", "cpu": "Demo CPU"}, "battery": None}, "error": None},
         "sensors": {"state": "on", "detail": "", "reading": {
             "cpu": {"package": 47.0, "hottest": 55.0, "power": 38.2, "cores_power": 30.1, "vcore": 1.05,
                     "cores": [["P1", 50.0], ["E1", 47.0]]},
@@ -338,18 +353,25 @@ def describe(snap, sensors_now=None):
     """Lines for --readings. sensors_now: (state, detail, reading) to show instead of snap["sensors"]."""
     gb, mb = 1024 ** 3, 1024 ** 2
     lines = []
-    g = snap["gpu"]
-    if g["latest"]:
-        s, d = g["latest"], g["detail"]
-        lines.append(f"GPU      {d.get('name') or '?'}: {_fmt(s['temp'], ' °C')}, {_fmt(s['power'], ' W', 1)} "
+    everything = snap["gpu"].get("all")
+    for i, g in enumerate([snap["gpu"]] if not everything else everything):
+        s, d, name = g["latest"], g["detail"], "GPU      " if i == 0 else f"GPU {i + 1}    "
+        if not s:
+            lines.append(f"{name}{d.get('name', '') + ': ' if i else ''}not read: {g['error']}")
+            continue
+        if d.get("maker", "NVIDIA") != "NVIDIA":
+            lines.append(f"{name}{d.get('name') or '?'}: {_fmt(s['temp'], ' °C')}, {_fmt(s['power'], ' W', 1)}, "
+                         f"{_fmt(s['util'], ' %')} busy, core {_fmt(s['gfx'], ' MHz')}, fan {_fmt(s['fan'], ' %')}, "
+                         f"VRAM {_fmt(None if s['vram_used'] is None else s['vram_used'] / gb, ' GB', 1)}, driver {d.get('driver') or '-'}")
+            lines += [f"         {note}" for note in d.get("notes") or []]
+            continue
+        lines.append(f"{name}{d.get('name') or '?'}: {_fmt(s['temp'], ' °C')}, {_fmt(s['power'], ' W', 1)} "
                      f"of {_fmt(s['limit'], ' W')} limit (range {_fmt(d.get('min_limit'), '')}-"
                      f"{_fmt(d.get('max_limit'), ' W')}, default {_fmt(d.get('default_limit'), ' W')}), "
                      f"{_fmt(s['util'], ' %')} busy, core {_fmt(s['gfx'], ' MHz')}, fan {_fmt(s['fan'], ' %')}, "
                      f"VRAM {_fmt(None if s['vram_used'] is None else s['vram_used'] / gb, '', 1)} of "
                      f"{_fmt(None if d.get('vram') is None else d['vram'] / gb, ' GB', 1)}, driver {d.get('driver')}")
         lines.append(f"         slowdown reasons: {', '.join(s['reason_names']) or 'none'}")
-    else:
-        lines.append(f"GPU      not read: {g['error']}")
     w = snap["windows"]
     if w["latest"]:
         x = w["latest"]

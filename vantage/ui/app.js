@@ -123,11 +123,52 @@ function openGame() {
 const GO = { cpu: () => openSensors("CPU"), gpu: () => openSensors("GPU"), memory: () => openCard("hardware", "hw-memory"),
   frames: () => openCard("gaming", "gm-frames"), game: openGame };
 
+const press = (el, act) => {
+  el.addEventListener("click", act);
+  el.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); act(e); } });
+};
+
+/* A card for each graphics card, none without one: GPU, GPU 2, ... (copies of the first; snap.gpu.all, the main one first). */
+const gpusOf = (snap) => snap.gpu.all || [snap.gpu];
+const MAX_GPUS = 4;
+function gpuCards(snap) {
+  const n = Math.min(MAX_GPUS, gpusOf(snap).length), grid = $("ov-cards");
+  $("gpu-card").hidden = n === 0;
+  for (let i = 2; i <= MAX_GPUS; i++) {
+    let card = document.getElementById(`gpu-card-${i}`);
+    if (i > n) { if (card) card.remove(); continue; }
+    if (card) continue;
+    card = $("gpu-card").cloneNode(true);
+    card.querySelectorAll("[id]").forEach((el) => { el.id += `-${i}`; });
+    card.id = `gpu-card-${i}`;
+    card.querySelector("h3").textContent = `GPU ${i}`;
+    card.querySelector("canvas").dataset.key = `gpu${i}.load`;
+    press(card, () => openSensors(`GPU ${i}`));
+    grid.insertBefore(card, (i === 2 ? $("gpu-card") : document.getElementById(`gpu-card-${i - 1}`)).nextSibling);
+  }
+  put(grid, `grid ${["g3", "g4", "g5", "g3", "g4"][n]}`, "className");
+}
+
+function renderGpuCard(card, more) {
+  const g = card.latest, d = card.detail || {}, id = (name) => document.getElementById(`gpu-${name}${more}`);
+  const nvidia = !d.maker || d.maker === "NVIDIA";  // another maker's card may never have a reading: then its place shows another one
+  put(id("load"), g ? fx(g.util) : "—");
+  put(id("temp"), !g ? "GPU not read" : num(g.temp) || nvidia ? tempTxt(g.temp) : num(g.gfx) ? `${fx(g.gfx)} MHz` : "No temperature reading");
+  put(id("temp"), g ? heat(g.temp, 80, 87) : "", "className");
+  put(id("temp"), g ? "" : (card.error || ""), "title");
+  put(id("power"), g && num(g.power) ? `${fx(g.power, g.power < 10 && !nvidia ? 1 : 0)} W${num(g.limit) ? ` of ${fx(g.limit)}` : ""}` : nvidia ? "— W" : "");
+  if (more || !nvidia || gpusOf(LIVE.snap).length > 1) put(document.getElementById(`gpu-card${more}`), `${d.name || "GPU"}: open its sensors`, "title");
+}
+
+/* Settings and overlay choices that need a graphics card, or NVIDIA's driver, hide where there is none. */
+function hideMissing(snap) {
+  const all = snap.gpu.all;
+  if (!all) return;
+  const has = { gpu: all.length > 0, nvidia: all.some((c) => (c.detail || {}).maker === "NVIDIA") };
+  document.querySelectorAll("[data-needs]").forEach((el) => { if (el.hidden === has[el.dataset.needs]) el.hidden = !has[el.dataset.needs]; });
+}
+
 function setupCards() {
-  const press = (el, act) => {
-    el.addEventListener("click", act);
-    el.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); act(e); } });
-  };
   document.querySelectorAll("[data-go]").forEach((c) => press(c, GO[c.dataset.go]));
   press($("gm-sessions"), (e) => { const row = e.target.closest("tr[data-id]"); if (row) openSession(Number(row.dataset.id)); });
   $("back").addEventListener("click", goBack);
@@ -170,6 +211,7 @@ function drawOverlay() {
   putHtml(el, chosen.length ? chosen.map(([, label, pieces]) => `<div>${label ? `<span class="l">${esc(label)}</span>` : ""}${pieces.map(([t, k]) =>
     `<span class="k-${MINI_KINDS.includes(k) ? k : "ink"}">${esc(t)}</span>`).join("")}</div>`).join("")
     : "<div>Nothing chosen</div>");
+  document.querySelectorAll("#ov-contents button").forEach((x) => { x.hidden = !!OV.view && !rows.some((r) => r[0] === x.dataset.item); });
   document.querySelectorAll("#ov-corner button").forEach((x) => x.classList.toggle("on", x.dataset.corner === OV.corner));
   document.querySelectorAll("#ov-contents button").forEach((x) => x.classList.toggle("on", OV.items.has(x.dataset.item)));
   document.querySelectorAll("#ov-size button").forEach((x) => x.classList.toggle("on", x.dataset.v === OV.size));
@@ -314,6 +356,8 @@ function renderMini() {
   put(document.getElementById("mini-hk-note"), hkNote[v.hotkey_state] || "Change it in Settings > Hotkeys");
   for (const part of ["cpu", "gpu"]) {
     const t = v.tray[part], el = document.getElementById(`tray-${part}`);
+    el.hidden = !t;  // no graphics card, or one without a temperature
+    if (!t) continue;
     put(el, t.text === null ? "--" : t.text);
     put(el, `trayicon ${part}${t.hot ? " hot" : ""}${t.text === null ? " none" : ""}`, "className");
     put(el, t.tip, "title");
@@ -372,6 +416,13 @@ function window_(key, seconds) {
   return { values: v, xs: t.map((x) => (x - start) / seconds), any: v.some(num) };
 }
 
+/* Why there is no temperature at all to wait for, or "". */
+function noTemps() {
+  const snap = LIVE.snap, state = snap && snap.sensors.state;
+  if (!snap || !snap.gpu.all || gpusOf(snap).some((c) => c.latest && num(c.latest.temp)) || state === "on" || state === "starting") return "";
+  return `CPU temperatures need the sensor reader (sensors: ${(SENSOR_TEXT[state] || ["", state])[1]})`;
+}
+
 function drawLive(c) {
   const kind = c.dataset.live;
   if (kind === "none") return Graph.empty(c, "");
@@ -384,9 +435,9 @@ function drawLive(c) {
     return Graph.lines(c, [{ values: wnd.values, color: c.dataset.color || "accent" }], { grid: false, thin: true, min: 0, max, xs: wnd.xs });
   }
   if (kind === "temps") {
-    const cpu = window_("cpu.temp", WINDOW), gpu = window_("gpu.temp", WINDOW);
-    if (!cpu || (!cpu.any && !gpu.any)) return Graph.empty(c, "Waiting for temperatures");
-    return Graph.lines(c, [{ values: cpu.values.map(tconv) }, { values: gpu.values.map(tconv), color: "c2" }],
+    const cpu = window_("cpu.temp", WINDOW), gpu = window_("gpu.temp", WINDOW), gpu2 = window_("gpu2.temp", WINDOW);
+    if (!cpu || (!cpu.any && !gpu.any && !gpu2.any)) return Graph.empty(c, noTemps() || "Waiting for temperatures");
+    return Graph.lines(c, [{ values: cpu.values.map(tconv) }, { values: gpu.values.map(tconv), color: "c2" }].concat(gpu2.any ? [{ values: gpu2.values.map(tconv), color: "c3", fill: false, dash: true }] : []),
       { min: tconv(30), max: tconv(90), fit: true, xs: cpu.xs, labels: ["-10 min", "-5 min", "now"] });
   }
   if (kind === "session") return drawSession(c);
@@ -451,6 +502,7 @@ function renderOverview() {
   putHtml(pill, `<span class="dot ${dot}"></span>${text}`);
   renderSensorsChip(snap && snap.sensors);
   renderFps(snap && snap.game);
+  if (snap) hideMissing(snap);
   if (!snap || current !== "overview") return;  // the rest is on the Overview only: show() draws it when it comes up
 
   const g = snap.gpu.latest, gd = snap.gpu.detail || {}, w = snap.windows.latest;
@@ -465,28 +517,32 @@ function renderOverview() {
   put($("cpu-temp"), heat(cpuT, 80, 90), "className");
   put($("cpu-clock"), w && num(w.cpu.clock) ? `${(w.cpu.clock / 1000).toFixed(2)} GHz` : "— GHz");
   // GPU
-  put($("gpu-load"), g ? fx(g.util) : "—");
-  put($("gpu-temp"), g ? tempTxt(g.temp) : "GPU not read");
-  put($("gpu-temp"), g ? heat(g.temp, 80, 87) : "", "className");
-  put($("gpu-temp"), g ? "" : (snap.gpu.error || ""), "title");
-  put($("gpu-power"), g && num(g.power) ? `${fx(g.power)} W${num(g.limit) ? ` of ${fx(g.limit)}` : ""}` : "— W");
+  gpuCards(snap);
+  gpusOf(snap).slice(0, MAX_GPUS).forEach((card, i) => renderGpuCard(card, i ? `-${i + 1}` : ""));
   // Memory
   put($("ram-used"), w ? fx(w.memory.used / GB, 1) : "—");
   put($("ram-total"), w ? `of ${fx(w.memory.total / GB, 1)} GB RAM` : "of — GB RAM");
-  put($("vram"), g && num(g.vram_used) ? `VRAM ${fx(g.vram_used / GB, 1)} / ${fx((gd.vram || 0) / GB, 0)} GB` : "VRAM — GB");
+  put($("vram"), g && num(g.vram_used) ? `VRAM ${fx(g.vram_used / GB, 1)} / ${fx((gd.vram || 0) / GB, 0)} GB` : gd.vram || !snap.gpu.all ? "VRAM — GB" : "");
 
   // Temperatures legend
   put($("leg-cpu"), num(cpuT) ? tempTxt(cpuT) : "—");
   put($("leg-gpu"), g && num(g.temp) ? tempTxt(g.temp) : "—");
+  const seen = (key) => !!(LIVE.cols && LIVE.cols[key] && LIVE.cols[key].some(num));
+  const t2 = ((gpusOf(snap)[1] || {}).latest || {}).temp;
+  $("leg-gpu").parentElement.hidden = !!snap.gpu.all && !seen("gpu.temp");
+  $("leg-gpu2").hidden = !seen("gpu2.temp");
+  put($("leg-gpu2").lastElementChild, num(t2) ? tempTxt(t2) : "—");
   put($("temps-tag"), r ? "last 10 minutes" : `last 10 minutes · CPU needs the sensor reader (${sensorWhy.toLowerCase()})`);
 
   // Fans
   const fans = [];
   ((gd.fan_speeds) || []).forEach((f, i, all) => {
     const [pct, rpm] = f || [];
-    fans.push([`GPU fan${all.length > 1 ? " " + (i + 1) : ""}`, `${fx(pct)} %${num(rpm) ? `<small>${fx(rpm)} rpm</small>` : ""}`]);
+    fans.push([`GPU fan${all.length > 1 ? " " + (i + 1) : ""}`, !num(pct) && num(rpm) ? `${fx(rpm)} rpm` : `${fx(pct)} %${num(rpm) ? `<small>${fx(rpm)} rpm</small>` : ""}`]);
   });
   if (!fans.length && g && num(g.fan)) fans.push(["GPU fans", `${fx(g.fan)} %`]);
+  gpusOf(snap).slice(1).forEach((card, k) => ((card.detail || {}).fan_speeds || []).forEach(([pct, rpm], i, all) =>
+    fans.push([`GPU ${k + 2} fan${all.length > 1 ? ` ${i + 1}` : ""}`, num(rpm) ? `${fx(rpm)} rpm` : `${fx(pct)} %`])));
   let stopped = 0;
   for (const [name, rpm] of (r && r.fans) || []) {
     if (num(rpm) && rpm > 0) fans.push([esc(name), `${fx(rpm)} rpm`]); else stopped += 1;
@@ -495,6 +551,21 @@ function renderOverview() {
     : '<div class="row"><span class="k">No fan readings</span><span class="v">—</span></div>');
   put($("fans-note"), !r ? `Board fans need the sensor reader (${sensorWhy.toLowerCase()}).`
     : stopped ? `${stopped} fan header${stopped > 1 ? "s" : ""} at 0 rpm not shown (nothing plugged in, or the fan is stopped).` : "");
+
+  // Battery, and no empty card: fans hide where the sensor reader runs and finds none
+  const b = w && w.battery;
+  $("ov-battery").hidden = !b;
+  if (b) {
+    const rows = [["Charge", `${fx(b.percent)} %`], ["State", b.charging ? "Charging" : b.plugged ? "Plugged in" : "On battery"]];
+    if (num(b.power) && b.power > 0) rows.push([b.charging ? "Going in" : "Going out", `${fx(b.power, 1)} W`]);
+    if (num(b.seconds)) rows.push(["Time left", hoursText(b.seconds)]);
+    putHtml($("battery"), rows.map(([k, v]) => `<div class="row"><span class="k">${k}</span><span class="v">${v}</span></div>`).join(""));
+  }
+  $("ov-fans").hidden = !!r && !fans.length && !stopped;
+  $("ov-side").hidden = $("ov-fans").hidden && !b;
+  put($("ov-middle"), `grid ${$("ov-side").hidden ? "g1" : "g21"}`, "className");
+  const pc = w && w.machine;
+  if (pc) put($("about-computer"), [{ laptop: "Laptop", desktop: "Desktop" }[pc.kind], pc.cpu, ...gpusOf(snap).map((c) => (c.detail || {}).name)].filter(Boolean).join(" · ") || "—");
 
   // Drives
   if (w) {
@@ -780,7 +851,10 @@ function renderHistory() {
   const hot = (h) => (h && num(h[0]) ? `${tempTxt(h[0])} · ${dayTime(h[1])}` : "—");
   $("hist-cpu").textContent = v ? hot(v.hottest.cpu) : "—";
   $("hist-gpu").textContent = v ? hot(v.hottest.gpu) : "—";
-  const anyTemp = v && (v.temps.cpu.some(num) || v.temps.gpu.some(num));
+  $("hist-gpu").parentElement.hidden = !!v && !v.hottest.gpu && !!v.hottest.cpu;
+  $("hist-leg-gpu2").hidden = !(v && v.hottest.gpu2);
+  $("hist-gpu2").textContent = v ? hot(v.hottest.gpu2) : "—";
+  const anyTemp = v && ["cpu", "gpu", "gpu2"].some((k) => (v.temps[k] || []).some(num));
   $("hist-note").textContent = !v ? "Loading" : v.error ? `Couldn't read the history: ${v.error}`
     : anyTemp ? "The highest reading in each stretch of time; gaps are times Vantage wasn't running."
     : "Nothing recorded in this range yet: a reading is kept each minute while Vantage runs.";
@@ -796,10 +870,10 @@ function renderHistory() {
 function drawHistoryTemps(c) {
   const v = HI.views[HI.range];
   if (!v) return Graph.empty(c, "Loading");
-  const cpu = v.temps.cpu.map((x) => (num(x) ? tconv(x) : null)), gpu = v.temps.gpu.map((x) => (num(x) ? tconv(x) : null));
-  if (!cpu.some(num) && !gpu.some(num)) return Graph.empty(c, "Nothing recorded yet");
+  const [cpu, gpu, gpu2] = [v.temps.cpu, v.temps.gpu, v.temps.gpu2 || []].map((line) => line.map((x) => (num(x) ? tconv(x) : null)));
+  if (!cpu.some(num) && !gpu.some(num) && !gpu2.some(num)) return Graph.empty(c, "Nothing recorded yet");
   const xs = v.temps.t.map((t) => Math.min(1, Math.max(0, (t - v.since) / (v.until - v.since))));
-  return Graph.lines(c, [{ values: cpu }, { values: gpu, color: "c2" }],
+  return Graph.lines(c, [{ values: cpu }, { values: gpu, color: "c2" }].concat(gpu2.length ? [{ values: gpu2, color: "c3", fill: false, dash: true }] : []),
     { min: tconv(30), max: tconv(90), fit: true, xs, labels: HI_AXIS[v.range] });
 }
 
@@ -833,6 +907,9 @@ function renderPower() {
   setup.hidden = v.installed;
   setup.textContent = v.installed ? "" : `The power helper isn't set up yet. Quit Vantage, then in an admin PowerShell run: ${v.setup}`;
   // GPU
+  $("pw-gpu-field").hidden = !!g.none;  // only NVIDIA's cards can be capped
+  put($("pw-reset-note"), g.none ? "The processor state to what it was before Vantage changed it"
+    : "The GPU limit to the card's default, the processor state to what it was before Vantage changed it");
   const slider = $("pw-gpu");
   const known = num(g.min) && num(g.max);
   slider.disabled = !known;
@@ -907,6 +984,7 @@ function renderMemory() {
   $("hm-ram-bar").style.width = m ? share(m.used, m.total) : "0%";
   put($("hm-free"), m ? `${gb(m.available)} GB available` : "");
   put($("hm-cached"), m && num(m.cached) ? `${gb(m.cached)} GB cached` : "");
+  $("hm-vram-row").hidden = !!(snap && snap.gpu.all) && !(g && num(g.vram_used)) && !total;
   put($("hm-vram"), g && num(g.vram_used) ? `${gb(g.vram_used)} of ${gb(total)} GB` : "—");
   $("hm-vram-bar").style.width = g ? share(g.vram_used, total) : "0%";
   const v = MEM.view;
@@ -965,15 +1043,17 @@ function renderHardware() {
   put($("hw-since"), num(v.since) ? `min / max since ${clockTime(v.since)} (${ago(Math.max(0, (v.t || v.since) - v.since))})` : "min / max");
 
   // Sensors table
-  const rows = v.rows.filter((r) => HW.filter === "all" || r.group === HW.filter);
+  const part = (r) => r.group.split(" ")[0];  // "GPU 2" is under GPU
+  const rows = v.rows.filter((r) => HW.filter === "all" || part(r) === HW.filter);
+  document.querySelectorAll("#hw-filter button").forEach((b) => { b.hidden = b.dataset.v !== "all" && b.dataset.v !== HW.filter && v.rows.length > 0 && !v.rows.some((r) => part(r) === b.dataset.v); });
   const sensorWhy = (SENSOR_TEXT[v.sensors.state] || ["", v.sensors.state])[1];
   const table = [];  // [the row without its numbers, [class, html] of its three number cells]
   let group = null;
   for (const r of rows) {
     if (r.group !== group) {
       group = r.group;
-      const gd = (LIVE.snap && LIVE.snap.gpu && LIVE.snap.gpu.detail) || {};
-      const sub = group === "GPU" && gd.name ? gd.name : group === "Board" && LIVE.snap && LIVE.snap.sensors.reading ? LIVE.snap.sensors.reading.chip : "";
+      const card = (v.cards || []).find((c) => c.group === group), pc = LIVE.snap && LIVE.snap.windows.latest && LIVE.snap.windows.latest.machine;
+      const sub = card ? card.title : group === "CPU" && pc && pc.cpu ? pc.cpu : group === "Board" && LIVE.snap && LIVE.snap.sensors.reading ? LIVE.snap.sensors.reading.chip : "";
       table.push([`<tr class="group${group === HW.mark ? " mark" : ""}" data-head="${esc(group)}"><td colspan="4">${esc(group)}${sub ? `<small>${esc(sub)}</small>` : ""}</td></tr>`, []]);
     }
     const isT = r.unit === "°C", shownV = (x) => val(isT ? tconv(x) : x, r.digits);
@@ -984,12 +1064,19 @@ function renderHardware() {
   }
   if (!table.length) table.push([`<tr><td colspan="4" class="empty">${v.rows.length ? "No sensors in this group" : "Waiting for readings"}</td></tr>`, []]);
   putTable($("hw-rows"), table);
-  const hasSensors = v.rows.some((r) => r.group === "Board");
+  const hasSensors = v.rows.some((r) => r.group === "Board" && !r.id.startsWith("Board/b."));
   put($("hw-note"), v.sensors.state !== "on" && !hasSensors
     ? `CPU temperatures, board, memory sticks and drive temperatures need Vantage's sensor reader (sensors: ${sensorWhy}).`
     : `${v.rows.length} sensors. A dash under Now means that sensor wasn't read this second; its min / max stay.`);
 
-  // Why the GPU slows down
+  // Each graphics card, where the card below doesn't already tell it all; why it slows down: only NVIDIA's driver tells
+  const cards = v.cards || [];
+  $("hw-why").hidden = !v.why;
+  $("hw-cards").hidden = !cards.length || (v.why && cards.length === 1);
+  put($("hw-cards-head"), cards.length > 1 ? "Graphics cards" : "Graphics card");
+  putHtml($("hw-cards-list"), cards.map((c) => `<div class="gpu"><div class="name">${esc(c.title)}</div>${c.text ? `<p class="why-text">${esc(c.text)}</p>` : ""}
+    <div class="rows">${c.facts.map(([k, x]) => `<div class="row"><span class="k">${esc(k)}</span><span class="v">${esc(unitText(x))}</span></div>`).join("")}</div>
+    ${c.notes.map((n) => `<p class="note">${esc(n)}</p>`).join("")}</div>`).join(""));
   const g = v.gpu;
   put($("hw-why-head"), `verdict ${g.level}`, "className");
   putHtml($("hw-why-head"), verdictHtml(g.level, g.headline));

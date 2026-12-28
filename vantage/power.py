@@ -135,13 +135,25 @@ def read_state(path=STATE):
 
 
 # ---- checking a press (the helper checks again)
-def gpu_numbers(snap):
-    """{"limit", "default", "min", "max"} (W) from the readers' snapshot; None for what wasn't read."""
+def capped_card(snap):
+    """The card the caps are for: the NVIDIA driver's first one (the helper's `nvidia-smi -i 0`). {} if there is none."""
     g = (snap or {}).get("gpu") or {}
+    if g.get("all") is None:
+        return g
+    cards = [c for c in g["all"] if (c.get("detail") or {}).get("maker") == "NVIDIA"]
+    if len(cards) == 1 and cards[0]["detail"].get("index") in (None, 0):
+        return cards[0]
+    return next((c for c in cards if c["detail"].get("index") == 0), {})
+
+
+def gpu_numbers(snap):
+    """{"limit", "default", "min", "max"} (W) from the readers' snapshot; None for what wasn't read. "none": True if the computer
+    has no card that can be capped (only NVIDIA's can)."""
+    g = capped_card(snap)
     latest, detail = g.get("latest") or {}, g.get("detail") or {}
     pick = lambda d, k: d.get(k) if _num(d.get(k)) else None  # noqa: E731
     return {"limit": pick(latest, "limit"), "default": pick(detail, "default_limit"),
-            "min": pick(detail, "min_limit"), "max": pick(detail, "max_limit")}
+            "min": pick(detail, "min_limit"), "max": pick(detail, "max_limit"), "none": bool(snap) and not g}
 
 
 def check(action, value, snap):
@@ -245,6 +257,8 @@ class Power:
             value = check(action, value, snap)
         except ValueError as e:
             return {"ok": False, "error": str(e), "message": None}
+        if action == "reset-all" and gpu_numbers(snap)["none"]:
+            action = "cpu-reset"  # no NVIDIA card: its part would only report an error
         if not self.installed():
             return {"ok": False, "error": "The power helper isn't set up yet: run the setup again in an admin "
                                           "PowerShell.", "message": None}

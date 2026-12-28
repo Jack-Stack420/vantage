@@ -129,7 +129,7 @@ class TestCheck(unittest.TestCase):
             power.check("gpu-limit", 160, {})  # no GPU readings: the range isn't known
 
     def test_gpu_numbers_and_capped(self):
-        self.assertEqual(power.gpu_numbers(self.snap), {"limit": 160.0, "default": 250.0, "min": 100.0, "max": 250.0})
+        self.assertEqual(power.gpu_numbers(self.snap), {"limit": 160.0, "default": 250.0, "min": 100.0, "max": 250.0, "none": False})
         self.assertTrue(power.demo_view(self.snap)["capped"])
         snap = readers.demo_snapshot(NOW)
         snap["gpu"]["latest"]["limit"] = 250.0
@@ -231,6 +231,14 @@ class TestPower(unittest.TestCase):
         r = p.apply("gpu-reset", None, self.snap)
         self.assertIn("isn't set up", r["error"])
         self.assertEqual(launcher.calls, [], "no admin prompt for a refused press")
+
+    def test_reset_without_an_nvidia_card(self):
+        p, launcher = self.make()
+        self.snap["gpu"] = {"latest": None, "detail": {}, "error": "No graphics card found.", "all": [], "game": None}
+        p.apply("reset-all", None, self.snap)
+        self.assertEqual([call[0] for call in launcher.calls], ["cpu-reset"])
+        self.assertFalse(p.apply("gpu-limit", 160, self.snap)["ok"])
+        self.assertEqual(len(launcher.calls), 1)
 
     def test_said_no_failed_or_silent(self):
         p, _ = self.make(outcome=None, code=power.CANCELLED, error="You said no at the Windows admin prompt. Nothing was changed.")

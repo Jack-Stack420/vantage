@@ -148,7 +148,7 @@ class TestTracker(unittest.TestCase):
             snap["gpu"]["latest"]["reasons"] = bits
             tr.add(snap)
         snap = full_snapshot(200.0)
-        snap["gpu"]["latest"] = None  # no GPU reading: not counted
+        snap["gpu"]["latest"] = snap["gpu"]["all"][0]["latest"] = None  # no GPU reading: not counted
         tr.add(snap)
         v = tr.view()
         shares = {s["name"]: s["share"] for s in v["slowdown"]}
@@ -165,7 +165,7 @@ class TestTracker(unittest.TestCase):
         v = tr.view()
         json.dumps(v)
         pickle.dumps(v)
-        self.assertEqual(set(v), {"t", "since", "demo", "rows", "gpu", "slowdown", "gpu_seconds", "drives", "sensors"})
+        self.assertEqual(set(v), {"t", "since", "demo", "rows", "gpu", "why", "cards", "slowdown", "gpu_seconds", "drives", "sensors"})
         self.assertEqual(hardware.Tracker().view()["rows"], [])
         json.dumps(hardware.Tracker().view())
 

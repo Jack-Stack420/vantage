@@ -227,12 +227,16 @@ def _health(health):
             "nvme": bool(health.get("nvme")), "raw": raw}
 
 
+AMD_PACKAGE = ("Core (Tdie)", "Core (Tctl/Tdie)", "Core (Tctl)")  # the library gives a processor one or two of them
+
+
 def parse(data):
     """{"cpu": {"package", "hottest", "power", "cores_power" (°C and W), "vcore" (V), "cores": [("P1", °C)]},
     "board": model, "chip": name, "temps" / "fans" / "volts": [(name, value)] from the board's chip,
     "dimms": [(slot number, °C)], "drives": {drive number: {"temp": °C, "age": seconds or None, "name",
     "life", "hours", "cycles", "written", "read" (bytes) and "health" (see _health)}}}.
-    A value that wasn't read is None; a part that wasn't found is empty."""
+    A value that wasn't read is None; a part that wasn't found is empty. AMD processors have other names in the library: their
+    "package" is the processor's own temperature (Tdie, or Tctl where it gives only that)."""
     out = {"cpu": {"package": None, "hottest": None, "power": None, "cores_power": None, "vcore": None,
                    "cores": []},
            "board": "", "chip": "", "temps": [], "fans": [], "volts": [], "dimms": [], "drives": {}}
@@ -241,6 +245,7 @@ def parse(data):
         kind, ident = part["type"], part["id"]
         sensors = [(s["type"], str(s["name"])[:40], _number(s["value"])) for s in part["sensors"]]
         if kind == "Cpu":
+            ccds, amd = [], {}  # AMD's chiplets and its temperatures for the whole processor
             for what, name, value in sensors:
                 core = re.fullmatch(r"(?:(P|E)-)?Core #(\d+)", name)
                 if what == "Temperature" and name == "CPU Package":
@@ -249,12 +254,23 @@ def parse(data):
                     cpu["hottest"] = value
                 elif what == "Temperature" and core:
                     cpu["cores"].append((f"{core.group(1) or 'C'}{core.group(2)}", value))
-                elif what == "Power" and name == "CPU Package":
+                elif what == "Temperature" and name in AMD_PACKAGE and value and value > 0:
+                    amd[name] = value
+                elif what == "Temperature" and name == "CPU Cores":  # AMD before Ryzen: one temperature
+                    cpu["package"] = value if value and value > 0 else None
+                elif what == "Temperature" and name == "CCDs Max (Tdie)":
+                    cpu["hottest"] = value
+                elif what == "Temperature" and re.fullmatch(r"CCD\d+ \(Tdie\)", name):
+                    ccds.append((name.split(" ")[0], value))
+                elif what == "Power" and name in ("CPU Package", "Package"):
                     cpu["power"] = value
                 elif what == "Power" and name == "CPU Cores":
                     cpu["cores_power"] = value
-                elif what == "Voltage" and name == "CPU Core":
+                elif what == "Voltage" and name in ("CPU Core", "Core (SVI2 TFN)"):
                     cpu["vcore"] = value
+            cpu["cores"] += ccds
+            if cpu["package"] is None:
+                cpu["package"] = next((amd[name] for name in AMD_PACKAGE if name in amd), None)
         elif kind == "Motherboard":
             out["board"] = str(part["name"])[:60]
         elif kind == "SuperIO":

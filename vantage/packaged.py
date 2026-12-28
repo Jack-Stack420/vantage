@@ -7,9 +7,9 @@ import tempfile
 from . import ASSETS, ROOT, games, icon, power, sensors, startup, themes
 
 MODULES = ("win32com.client", "win32com.shell.shell", "win32com.shell.shellcon", "pythoncom", "win32api", "win32event", "win32gui",
-           "win32process", "sqlite3", "psutil", "clr", "webview", "vantage.alerts", "vantage.cost", "vantage.games",
-           "vantage.history", "vantage.minipanel", "vantage.overlay", "vantage.power", "vantage.readers", "vantage.store",
-           "vantage.tray", "vantage.trayicons")
+           "win32process", "sqlite3", "psutil", "clr", "webview", "vantage.alerts", "vantage.amd", "vantage.cards", "vantage.cost", "vantage.games",
+           "vantage.history", "vantage.intel", "vantage.minipanel", "vantage.overlay", "vantage.power", "vantage.readers", "vantage.store",
+           "vantage.tray", "vantage.trayicons", "vantage.wingpu")
 TOOLS = ("setup-vantage.ps1", *(os.path.basename(path) for path in (sensors.READER, games.READER, power.HELPER)))
 
 

@@ -7,6 +7,20 @@ middle number (0.13.1 -> 0.14.0), a fix the last one (0.14.0 -> 0.14.1). Commits
 The versions up to 0.14.0 were worked out afterwards from the git history (the commit is in brackets); the app itself said
 0.1.0 all that time.
 
+## 0.19.0 - 2026-12-28
+- **AMD and Intel graphics**, separate and built into the processor: name, load, clocks, temperature, power, VRAM and fan, wherever
+  the card gives them, through the driver already installed and Windows itself. Nothing extra to download. **Tested only with
+  made-up readings so far, not on a real AMD or Intel computer.**
+- **More than one graphics card**: each has its own card on the Overview and its own sensors, alert and history line. During a game
+  the overlay, the mini panel, the tray and the saved session use the card the game draws with.
+- **Only what the computer has**: no GPU card, rows, tray icon or settings without a graphics card, no empty fan card, and a
+  battery on laptops. A reading a card doesn't give is left out, and the Hardware screen says why. Settings > About names the computer.
+- A computer without a graphics driver opens and runs normally; the Hardware screen says what is missing. A graphics driver that
+  hangs costs only that card's readings.
+- AMD processors: the package, chiplet and hottest temperatures, power and core voltage from the sensor reader.
+- `--graphics` prints what the drivers say about every graphics card, to send with a bug report.
+- NVIDIA readings and the power caps work as before; there are no caps for AMD or Intel.
+
 ## 0.18.0 - 2026-12-23
 - **Vantage.exe**: a Windows download that needs no Python and no packages: unpack it and double-click `Vantage.exe`. Everything
   works as before, also Start with Windows and the optional admin setup (`tools\setup-vantage.ps1`, in the download). It holds a

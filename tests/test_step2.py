@@ -234,6 +234,12 @@ class FakeSource:
     def boot_time(self):
         return 1000.0
 
+    def battery(self):
+        return None
+
+    def machine(self):
+        return {"kind": "desktop", "cpu": "Example CPU"}
+
     def cores(self):
         return [("P", 0), ("P", 0)]
 

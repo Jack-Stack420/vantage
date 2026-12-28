@@ -8,6 +8,7 @@ All sizes are bytes, all rates bytes per second.
 import ctypes
 import re
 import struct
+import winreg
 from ctypes import wintypes
 
 import psutil
@@ -84,6 +85,34 @@ def kinds_from_cores(cores):
         for thread in threads:
             found[thread] = (kind, number)
     return [found.get(i, ("", 0)) for i in range(len(found))]
+
+
+class _BatteryState(ctypes.Structure):  # SYSTEM_BATTERY_STATE
+    _fields_ = [(name, ctypes.c_ubyte) for name in ("plugged", "present", "charging", "discharging")] + [
+        ("spare", ctypes.c_ubyte * 3), ("tag", ctypes.c_ubyte), ("full", wintypes.DWORD), ("left", wintypes.DWORD), ("rate", wintypes.DWORD),
+        ("seconds", wintypes.DWORD), ("low", wintypes.DWORD), ("warn", wintypes.DWORD)]
+
+
+UNKNOWN_RATE, UNKNOWN_TIME = 0x80000000, 0xFFFFFFFF
+LAPTOP, DESKTOP = (2, 8), (1, 3)  # POWER_PLATFORM_ROLE: mobile, slate; desktop, workstation
+
+
+def battery_from(state):
+    """{"percent", "plugged", "charging", "power" (W, in or out), "seconds" (left at this rate)} or None without a battery. What
+    the battery doesn't tell is None."""
+    if not state.present or not state.full:
+        return None
+    rate = state.rate if state.rate < UNKNOWN_RATE else state.rate - (1 << 32)  # mW, below 0 while it empties
+    known = state.rate != UNKNOWN_RATE and abs(rate) < 1_000_000
+    seconds = state.seconds if state.discharging and 0 < state.seconds < 7 * 86400 else None
+    return {"percent": min(100.0, state.left / state.full * 100), "plugged": bool(state.plugged), "charging": bool(state.charging),
+            "power": abs(rate) / 1000 if known and (rate or not state.discharging and not state.charging) else None, "seconds": seconds}
+
+
+def machine_from(role, cpu):
+    """{"kind": "laptop" | "desktop" | None (Windows doesn't say), "cpu": its name or None}"""
+    cpu = " ".join(re.sub(r"\((?:R|TM)\)|\bCPU\b(?= @)", "", str(cpu or ""), flags=re.I).split())
+    return {"kind": "laptop" if role in LAPTOP else "desktop" if role in DESKTOP else None, "cpu": cpu[:60] or None}
 
 
 def pick_adapter(stats):
@@ -208,6 +237,30 @@ class WindowsSource:
                 continue
             found[p.device[:2]] = (usage.total, usage.free)
         return found
+
+    def battery(self):
+        """battery_from() what Windows says now, or None."""
+        state = _BatteryState()
+        try:
+            if ctypes.windll.powrprof.CallNtPowerInformation(5, None, 0, ctypes.byref(state), ctypes.sizeof(state)):  # SystemBatteryState
+                return None
+        except (OSError, AttributeError):
+            return None
+        return battery_from(state)
+
+    def machine(self):
+        """What kind of computer this is, looked up at every start."""
+        try:
+            role = ctypes.windll.powrprof.PowerDeterminePlatformRoleEx(2)
+        except (OSError, AttributeError):
+            role = None
+        cpu = None
+        try:
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"HARDWARE\DESCRIPTION\System\CentralProcessor\0") as key:
+                cpu = winreg.QueryValueEx(key, "ProcessorNameString")[0]
+        except OSError:
+            pass
+        return machine_from(role, cpu)
 
     def boot_time(self):
         return psutil.boot_time()

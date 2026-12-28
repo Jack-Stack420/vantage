@@ -11,10 +11,10 @@ themes). It only reads: it never injects anything into a game, never overclocks,
 [Watch the 30-second video (with sound)](https://youtu.be/i_E2KSm-R0Y)
 
 ## Install
-1. Download **`Vantage-0.18.0-windows.zip`** from the
+1. Download **`Vantage-0.19.0-windows.zip`** from the
    **[Releases page](https://github.com/Jack-Stack420/vantage/releases/latest)**.
 2. Right-click the zip > **Extract All** > **Extract**.
-3. Open the extracted folder, then the `Vantage-0.18.0` folder in it.
+3. Open the extracted folder, then the `Vantage-0.19.0` folder in it.
 4. Double-click **`Vantage.exe`**. Done: no Python, no installer.
 
 **Windows says "Windows protected your PC"?** Click **More info**, then **Run anyway**. Windows shows this because Vantage isn't
@@ -30,7 +30,8 @@ else works right away.
 *Both screenshots show the self-test's made-up demo readings.*
 
 ## Features
-- **Overview**: CPU, GPU, memory, VRAM, drives, network and FPS at a glance, with 10-minute graphs. Click a card to open its details.
+- **Overview**: CPU, every graphics card, memory, VRAM, drives, network, FPS and a laptop's battery at a glance, with 10-minute
+  graphs. Click a card to open its details.
 - **Gaming**: live FPS, 1% low and frame times of the game you are playing; a game library with time played; every play saved
   as a session (average FPS, 1% low, highest temperatures) you can open later. Games are found by themselves (Steam, Epic, GOG,
   Xbox, EA, Riot, Ubisoft, Battle.net or any `\Games\` folder); you can mark any program as always or never a game.
@@ -52,17 +53,38 @@ else works right away.
   [Python 3.15](https://www.python.org/downloads/windows/) (the version Vantage is tested with; older versions are untested) and
   the packages `pywebview`, `pywin32` and `psutil`
 - Microsoft Edge WebView2 Runtime (already part of Windows 11; on Windows 10 get it from Microsoft if the window stays blank)
-- An NVIDIA graphics card and driver for GPU readings and the GPU power cap (other GPUs: no GPU readings)
+- A graphics card is optional. NVIDIA, AMD and Intel are read, with the driver you already have: see
+  [Graphics cards](#graphics-cards)
 - For CPU, board and drive temperatures and fans (optional): [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor)
   and the [PawnIO](https://pawnio.eu/) driver
 - For FPS (optional): Intel's [PresentMon](https://github.com/GameTechDev/PresentMon) 2.6.1 console program
 - Administrator rights once, for the setup below
 
+## Graphics cards
+Vantage looks at every start what the computer has and shows only that: without a graphics card there is no GPU card, and a
+reading a card doesn't give is left out, with the reason on the Hardware screen. It never guesses a number.
+
+| | Read through | What you can expect |
+|---|---|---|
+| NVIDIA | NVIDIA's driver | load, clocks, temperature, power and its limit, VRAM, fans, why it slows down |
+| AMD, separate | AMD's driver, and Windows | load, clocks, temperature, hot spot, power, VRAM, fan |
+| AMD, built into the CPU | AMD's driver, and Windows | load, clock, temperature, VRAM and shared RAM; power only if it is told for the graphics part alone |
+| Intel Arc | Intel's driver, and Windows | load, clocks, temperature, power, VRAM, fan speed |
+| Intel, built into the CPU | Windows, and Intel's driver where it can | load, shared RAM; clock, temperature and power on newer ones |
+
+- **AMD and Intel are new in 0.19.0 and tested only with made-up readings so far**, not on a real AMD or Intel computer. If
+  something is wrong or missing, please [report it](#reporting-bugs) with what `.\Vantage.exe --graphics | Out-Host` prints (from the
+  source: `python vantage.py --graphics`). It only reads, and prints no serial numbers or program names.
+- **More than one graphics card**: all are shown, the separate one first. During a game the overlay, the mini panel, the tray and
+  the saved session use the card the game really draws with.
+- **No graphics driver**: Vantage runs normally and says the card's own driver is missing.
+- The GPU power cap is for NVIDIA cards only, the driver's first one.
+
 ## Good to know
-- **Where to keep it**: move the whole `Vantage-0.18.0` folder anywhere you own, for example to `C:\Apps\Vantage`, but not under
+- **Where to keep it**: move the whole `Vantage-0.19.0` folder anywhere you own, for example to `C:\Apps\Vantage`, but not under
   `C:\Program Files`: Vantage keeps its settings and history in a `data` folder next to itself. Keep `_internal` beside `Vantage.exe`.
 - **Desktop icon**: right-click `Vantage.exe` > Show more options > Send to > Desktop (create shortcut).
-- **Checking the download**: `Get-FileHash .\Vantage-0.18.0-windows.zip` in PowerShell shows the SHA256, which should match the
+- **Checking the download**: `Get-FileHash .\Vantage-0.19.0-windows.zip` in PowerShell shows the SHA256, which should match the
   release page.
 - **Smart App Control** (Windows 11), if it is on, may block programs that aren't code signed, with no "Run anyway". Then run
   Vantage from the source (below).
@@ -119,7 +141,7 @@ You don't need this if you use `Vantage.exe`.
    ```powershell
    python -m pip install --user pywebview pywin32 psutil
    ```
-3. Unpack the source zip (`Vantage-0.18.0.zip` on the Releases page) and double-click `Start Vantage.bat`.
+3. Unpack the source zip (`Vantage-0.19.0.zip` on the Releases page) and double-click `Start Vantage.bat`.
 
 ## Using it
 - **Ctrl+Alt+V** shows Vantage (or hides it if it is in front), even in a game. **Ctrl+Alt+O** toggles the overlay,

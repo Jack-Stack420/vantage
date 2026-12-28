@@ -90,7 +90,7 @@ class TestCards(unittest.TestCase):
         self.html, self.js, self.css = (read("vantage", "ui", n) for n in ("index.html", "app.js", "app.css"))
 
     def test_which_card_opens_what(self):
-        cards = re.findall(r'<div class="card stat go" data-go="(\w+)" role="button" tabindex="0" title="[^"]+">.*?<h3>([^<]+)</h3>', self.html)
+        cards = re.findall(r'<div (?:id="gpu-card" )?class="card stat go" data-go="(\w+)" role="button" tabindex="0" title="[^"]+">.*?<h3>([^<]+)</h3>', self.html)
         self.assertEqual(cards, [("cpu", "CPU"), ("gpu", "GPU"), ("memory", "Memory"), ("frames", "FPS"), ("frames", "FPS"),
                                  ("frames", "1% low"), ("frames", "Frame time"), ("game", "Game")])
         go = self.js[self.js.index("const GO = {"):]

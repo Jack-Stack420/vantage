@@ -102,6 +102,9 @@ class Alerts:
             lim = v.get("alert_gpu_temp")
             checks.append(("gpu", _num(g.get("temp")), lim, "GPU is hot",
                            lambda x, lim: f"GPU at {temp_text(x, unit)} (your limit {temp_text(lim, unit)})"))
+            for n, card in enumerate(((snap.get("gpu") or {}).get("all") or [])[1:], 2):
+                checks.append((f"gpu:{n}", _num((card.get("latest") or {}).get("temp")), lim, f"GPU {n} is hot",
+                               lambda x, lim, n=n: f"GPU {n} at {temp_text(x, unit)} (your limit {temp_text(lim, unit)})"))
             lim = v.get("alert_drive_temp")
             disks = w.get("disks") or {}
             drives = (r or {}).get("drives") or {}
@@ -119,6 +122,8 @@ class Alerts:
             pct = used / total * 100 if total and used is not None else None
             checks.append(("ram", pct, v.get("alert_ram_pct"), "Memory is nearly full",
                            lambda x, lim: f"{x:.0f} % of RAM in use (your limit {lim:.0f} %)"))
+            cards = [c.get("latest") or {} for c in (snap.get("gpu") or {}).get("all") or []]
+            g = next((c for c in cards if c.get("hardware_slowdown") is not None), g)  # only NVIDIA's driver tells
             slow = g.get("hardware_slowdown") if g else None
             names = [n for n in (g.get("reason_names") or []) if n not in ("idle", "power limit")] if g else []
             checks.append(("slow", None if slow is None else (1.0 if slow else 0.0), 1, "GPU is slowing itself down",

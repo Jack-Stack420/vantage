@@ -558,10 +558,10 @@ class Core:
         return {"ok": ok, "error": error, "always": always, "never": never}
 
     def _game_readings(self):
-        """(CPU package °C, GPU °C, GPU busy %) from the snapshot the readers already took (games thread)."""
+        """(CPU package °C, GPU °C, GPU busy %: of the card the game draws with) from the snapshot the readers already took (games thread)."""
         snap = self.readers.snapshot() if self.readers else None
         cpu, gpu = minitext.temps(snap or {})
-        util = ((((snap or {}).get("gpu") or {}).get("latest")) or {}).get("util")
+        util = ((minitext.gpu_card(snap or {}) or {}).get("latest") or {}).get("util")
         return cpu, gpu, util
 
     def _game_settings(self):

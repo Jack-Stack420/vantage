@@ -125,7 +125,9 @@ class Tray:
                 self._temps = {}
                 changed = {}
             else:
-                gone = []
+                gone = [part for part in self._temps if part not in temps]  # e.g. the graphics card has no temperature
+                for part in gone:
+                    del self._temps[part]
                 changed = {}
                 for part, (value, hot, tip) in temps.items():
                     if part not in TEMP_IDS:

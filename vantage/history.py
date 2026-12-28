@@ -15,6 +15,7 @@ session_view() is one past play for the Gaming screen's Session view: its row an
 build() is plain arithmetic over what it is given (tests and the self-test use it with made-up data); view() asks
 the store. All times are epoch seconds; the page does the units.
 """
+import re
 import time
 
 RANGES = {  # range: (seconds shown by the temperature line, its bucket)
@@ -67,7 +68,7 @@ def build(rng, now, peaks, plays, play=None, selftest=False):
     peaks: {"cpu.temp": [(bucket start, highest)], "gpu.temp": [...]} (Store.peaks with this range's bucket);
     plays: [{"start", "end", "game", "exe"}] (Store.plays); play: the play going on (GameWatcher.view()["play"])
     or None. Returns plain data:
-    {"range", "since", "until", "step", "temps": {"t": [bucket middles], "cpu": [...], "gpu": [...]},
+    {"range", "since", "until", "step", "temps": {"t": [bucket middles], "cpu": [...], "gpu": [...]} (and "gpu2", ... with more cards),
      "hottest": {"cpu": [value, time] or None, "gpu": ...}, "bars": [{"start", "end", "label", "seconds"}],
      "played": seconds in the bars, "games": [{"game", "exe", "seconds"}], "error": None, "selftest"}."""
     rng = valid(rng)
@@ -77,7 +78,7 @@ def build(rng, now, peaks, plays, play=None, selftest=False):
     buckets = list(range(first, int(until) + 1, step))
     temps = {"t": [min(until, max(since, b + step / 2)) for b in buckets]}
     hottest = {}
-    for key, metric in TEMPS:
+    for key, metric in TEMPS + more_gpus(n for n in peaks if peaks[n]):
         found = {int(b): v for b, v in (peaks.get(metric) or []) if _num(v) and _num(b)}
         temps[key] = [found.get(b) for b in buckets]
         best = max(((v, b) for b, v in found.items() if since - step < b <= until), default=None)
@@ -114,6 +115,14 @@ def build(rng, now, peaks, plays, play=None, selftest=False):
             "selftest": bool(selftest)}
 
 
+MORE_TEMPS = ("gpu2.temp", "gpu3.temp", "gpu4.temp")
+
+
+def more_gpus(names):
+    """(("gpu2", "gpu2.temp"), ...) for the other graphics cards in the history."""
+    return tuple((n[:4], n) for n in sorted(names) if re.fullmatch(r"gpu[2-4]\.temp", n))
+
+
 def view(store, rng, now, play=None):
     """build() from the history database (store: a store.Store, or None with nothing recorded)."""
     rng = valid(rng)
@@ -122,7 +131,7 @@ def view(store, rng, now, play=None):
         return build(rng, now, {}, [], play)
     bars = slots(rng, now)
     try:
-        peaks = store.peaks([m for _, m in TEMPS], now - span - step, now + 1, step)
+        peaks = store.peaks([m for _, m in TEMPS] + list(MORE_TEMPS), now - span - step, now + 1, step)
         plays = store.plays(min(now - span, bars[0][0]), now + 1)
     except Exception as e:
         out = build(rng, now, {}, [], play)
@@ -159,7 +168,8 @@ SESSION_LINES = {  # line: (metric, which of the minute's numbers)
     "cpu_temp": ("cpu.temp", "max"), "gpu_temp": ("gpu.temp", "max"),
     "cpu_power": ("cpu.power", "avg"), "gpu_power": ("gpu.power", "avg"),
 }
-SESSION_METRICS = tuple(dict.fromkeys(metric for metric, _ in SESSION_LINES.values()))
+GAME_GPU = {"gamegpu.temp": "gpu.temp", "gamegpu.power": "gpu.power"}  # the game drew with another card than the main one
+SESSION_METRICS = (*dict.fromkeys(metric for metric, _ in SESSION_LINES.values()), *GAME_GPU)
 
 
 def session_build(session, rows, days=None, selftest=False):
@@ -174,6 +184,12 @@ def session_build(session, rows, days=None, selftest=False):
     found = {}
     for t, metric, avg, lo, hi, n in rows:
         found.setdefault(int(t), {})[metric] = {"avg": avg, "min": lo, "max": hi, "n": n}
+    if any(metric in minute for minute in found.values() for metric in GAME_GPU):  # then only that card's numbers are the game's
+        for minute in found.values():
+            for theirs, main in GAME_GPU.items():
+                minute.pop(main, None)
+                if theirs in minute:
+                    minute[main] = minute.pop(theirs)
     lines["t"] = list(range(min(found), max(found) + 1, 60))
     for name, (metric, which) in SESSION_LINES.items():
         lines[name] = [found.get(t, {}).get(metric, {}).get(which) for t in lines["t"]]

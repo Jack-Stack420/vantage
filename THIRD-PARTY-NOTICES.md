@@ -59,6 +59,8 @@ Vantage's setup only copies them, on your own PC, from where you put them to `C:
 | psutil (source zip only) | memory, processes, drives | BSD-3-Clause | https://pypi.org/project/psutil/ |
 | Microsoft Edge WebView2 Runtime | draws the main window | Microsoft's terms | part of Windows 11 |
 | NVIDIA driver (NVML, `nvidia-smi`) | GPU readings and the GPU power cap | NVIDIA's terms | your graphics driver |
+| AMD driver (ADL, `atiadlxx.dll`) | AMD GPU readings | AMD's terms | your graphics driver |
+| Intel graphics driver (`ControlLib.dll`) | Intel GPU readings | Intel's terms | your graphics driver |
 
 None of these is changed or linked into Vantage's own code: Vantage calls them as separate programs or libraries already on
 the PC (NVML through `ctypes`, LibreHardwareMonitor from a PowerShell script, PresentMon as a separate process), so their

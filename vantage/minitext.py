@@ -35,11 +35,28 @@ def _get(d, *path):
     return d
 
 
+def gpu_card(snap):
+    """{"latest", "detail", ...} of the graphics card to show: the one the running game draws with, else the main one. None if the
+    computer has no graphics card."""
+    g = _get(snap, "gpu")
+    if not isinstance(g, dict):
+        return {}
+    every = g.get("all")
+    if every is None:
+        return g
+    return next((c for c in every if g.get("game") and c.get("id") == g["game"]), None) or (every[0] if every else None)
+
+
+def _gives(card, key):
+    """Whether the card has this reading at all, as far as is known."""
+    return card is not None and key not in (_get(card, "detail", "absent") or ())
+
+
 def temps(snap):
     """(CPU package °C, GPU °C), each None if not read now. The CPU's is the package, as on the Overview and
     in the CPU alert; it needs the sensor reader."""
     cpu = _get(snap, "sensors", "reading", "cpu", "package")
-    gpu = _get(snap, "gpu", "latest", "temp")
+    gpu = _get(gpu_card(snap), "latest", "temp")
     return (cpu if _num(cpu) else None), (gpu if _num(gpu) else None)
 
 
@@ -83,25 +100,30 @@ def fps_pieces(game):
 
 
 def lines(snap, values):
-    """The panel's rows. `values`: settings.clean() (alert limits, temp_unit)."""
+    """The panel's rows. `values`: settings.clean() (alert limits, temp_unit). What the computer doesn't have (a graphics card,
+    memory of its own, a temperature of the card) has no row or piece."""
     snap = snap or {}
     unit = "F" if values.get("temp_unit") == "F" else "C"
     cpu_c, gpu_c = temps(snap)
     cpu_load = _get(snap, "windows", "latest", "cpu", "total")
-    gpu_load = _get(snap, "gpu", "latest", "util")
+    card = gpu_card(snap)
+    gpu_load = _get(card, "latest", "util")
     mem = _get(snap, "windows", "latest", "memory") or {}
-    vram_used = _get(snap, "gpu", "latest", "vram_used")
-    vram_total = _get(snap, "gpu", "detail", "vram")
+    vram_used = _get(card, "latest", "vram_used")
+    vram_total = _get(card, "detail", "vram")
     sep = (" · ", "dim")
-    return [("CPU", [temp_piece(cpu_c, values.get("alert_cpu_temp"), unit), sep, load_piece(cpu_load)]),
-            ("GPU", [temp_piece(gpu_c, values.get("alert_gpu_temp"), unit), sep, load_piece(gpu_load)]),
-            ("RAM", [size_piece(mem.get("used"), mem.get("total"))]),
-            ("VRAM", [size_piece(vram_used, vram_total)]),
-            ("FPS", fps_pieces(snap.get("game")))]
+    out = [("CPU", [temp_piece(cpu_c, values.get("alert_cpu_temp"), unit), sep, load_piece(cpu_load)])]
+    if card is not None:
+        temp = [temp_piece(gpu_c, values.get("alert_gpu_temp"), unit), sep] if _gives(card, "temp") else []
+        out.append(("GPU", temp + [load_piece(gpu_load)]))
+    out.append(("RAM", [size_piece(mem.get("used"), mem.get("total"))]))
+    if _gives(card, "vram_used"):
+        out.append(("VRAM", [size_piece(vram_used, vram_total)]))
+    return out + [("FPS", fps_pieces(snap.get("game")))]
 
 
 def tray(snap, values, sensors_on=True):
-    """The tray icons: {"cpu": (shown number or None, hot, tip), "gpu": (...)}."""
+    """The tray icons: {"cpu": (shown number or None, hot, tip), "gpu": (...)}; no "gpu" without a card that has a temperature."""
     unit = "F" if values.get("temp_unit") == "F" else "C"
     cpu_c, gpu_c = temps(snap or {})
 
@@ -112,8 +134,10 @@ def tray(snap, values, sensors_on=True):
         return shown, _hot(c, limit), f"{name} {shown:.0f} °{unit}"
 
     cpu_why = "waiting for the sensor reader" if sensors_on else "the sensor reader is off (Settings)"
-    return {"cpu": one("CPU", cpu_c, values.get("alert_cpu_temp"), cpu_why),
-            "gpu": one("GPU", gpu_c, values.get("alert_gpu_temp"), "not read")}
+    out = {"cpu": one("CPU", cpu_c, values.get("alert_cpu_temp"), cpu_why)}
+    if _gives(gpu_card(snap or {}), "temp"):
+        out["gpu"] = one("GPU", gpu_c, values.get("alert_gpu_temp"), "not read")
+    return out
 
 
 def view(snap, values, sensors_on=True):
@@ -137,7 +161,8 @@ def _deg(c, limit, unit):
 
 def overlay_lines(snap, values, t=None):
     """The overlay's rows for the items in values["overlay_items"] (settings.OVERLAY_ITEMS order). FPS and 1% low
-    are this second's frame rate and the play's 1 % low so far ("—" with no game or before the first frames)."""
+    are this second's frame rate and the play's 1 % low so far ("—" with no game or before the first frames). The GPU's rows are
+    those of the card the game draws with; one the computer can't have is left out."""
     snap = snap or {}
     unit = "F" if values.get("temp_unit") == "F" else "C"
     cpu_c, gpu_c = temps(snap)
@@ -146,17 +171,22 @@ def overlay_lines(snap, values, t=None):
     now = play.get("now") if isinstance(play, dict) else None
     fps = now.get("fps") if isinstance(now, dict) else None
     low = play.get("low1") if isinstance(play, dict) and _num(fps) else None
-    vram = _get(snap, "gpu", "latest", "vram_used")
+    card = gpu_card(snap)
+    vram = _get(card, "latest", "vram_used")
     clock = time.strftime("%H:%M", time.localtime(time.time() if t is None else t))
     pieces = {
         "fps": (f"{fps:.0f}", "ink") if _num(fps) else (NONE, "dim"),
         "low": (f"{low:.0f}", "ink") if _num(low) else (NONE, "dim"),
         "cpu": _deg(cpu_c, values.get("alert_cpu_temp"), unit),
         "gpu": _deg(gpu_c, values.get("alert_gpu_temp"), unit),
-        "load": load_piece(_get(snap, "gpu", "latest", "util")),
+        "load": load_piece(_get(card, "latest", "util")),
         "vram": (f"{vram / GB:.1f} GB", "ink") if _num(vram) else (NONE, "dim"),
         "clock": (clock, "ink"),
     }
+    for item, key in (("gpu", "temp"), ("load", "util"), ("vram", "vram_used")):
+        if not _gives(card, key):
+            del pieces[item]
     items = values.get("overlay_items")
     items = items if isinstance(items, (list, tuple)) else ()
-    return [(item, OVERLAY_LABELS[item], [pieces[item]]) for item in OVERLAY_LABELS if item in items]
+    return [(item, OVERLAY_LABELS[item], [pieces[item]]) for item in OVERLAY_LABELS
+            if item in items and item in pieces]

@@ -475,3 +475,12 @@ table.games tr.never td:not(.act) { opacity: 0.5; }
 .field select:hover { border-color: var(--line2); }
 .field select:focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .field select option { background: var(--bg); color: var(--text); }
+
+/* ---------------- what this computer doesn't have */
+.card[hidden], .grid > [hidden], .seg button[hidden], .chips button[hidden], .field[hidden], .legend > [hidden], .drive[hidden], .trayicon[hidden] { display: none; }
+.g1 { grid-template-columns: minmax(0, 1fr); }
+#ov-fans:not([hidden]) + #ov-battery { margin-top: 14px; }
+#hw-cards-list .gpu + .gpu { margin-top: 14px; padding-top: 14px; border-top: var(--border-w) solid var(--line); }
+#hw-cards-list .name { font: 650 17px/1.25 var(--font-head); margin-bottom: 6px; }
+/* GPU 2's line is dashed: many themes have only two different graph colours */
+.legend i.dash { -webkit-mask: linear-gradient(90deg, currentColor 4px, transparent 4px 6px, currentColor 6px); mask: linear-gradient(90deg, currentColor 4px, transparent 4px 6px, currentColor 6px); }

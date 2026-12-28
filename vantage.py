@@ -4,6 +4,8 @@
     python vantage.py --tray       start in the notification area, no window (Start with Windows uses this)
     python vantage.py --selftest   open the window, check every screen, close; changes nothing
     python vantage.py --readings   print what the readers see now (about 2 s); starts no task, changes nothing
+    python vantage.py --graphics   print what the drivers and Windows say about every graphics card (about 6 s), to send with
+                                   a report about wrong or missing readings; reads only
     python vantage.py --cost [s]   watch the running Vantage's own CPU and memory for s seconds (default 60), by
                                    part; read only, saved in data\\logs\\cost-<time>.txt
     python vantage.py --ui         the window process; the core starts it, not you
@@ -42,6 +44,11 @@ def main(argv):
     if "--readings" in argv:
         from vantage.readers import print_readings
         return print_readings()
+
+    if "--graphics" in argv:
+        from vantage.cards import report
+        print("\n".join(report()))
+        return 0
 
     if "--selftest" in argv:
         from vantage import uiwin

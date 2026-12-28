@@ -22,7 +22,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 
-from vantage import core, gpu, readers, sensors, settings, store, uiwin  # noqa: E402
+from vantage import cards, core, gpu, readers, sensors, settings, store, uiwin, wingpu  # noqa: E402
 
 QUICK = "--quick" in sys.argv
 UI = os.path.join(ROOT, "vantage", "ui")
@@ -46,7 +46,8 @@ def fake_readers(recorder=None, windows=None, sensors_on=True):
     """Readers on step 2's fakes: a fake nvml.dll, fake Windows counters and a fake sensor switch."""
     import test_step2 as s2
     switch = s2.FakeSwitch()
-    r = readers.Readers(gpu=readers.GpuReader(lambda: gpu.Nvml(library=s2.FakeNvmlLib())),
+    card = wingpu.Found((1, 0, 0), wingpu.NVIDIA, "Fake RTX", (0, 1), 8 << 30, 16 << 30)
+    r = readers.Readers(gpu=cards.Cards(find=lambda: [card], open_nvidia=lambda bus=None: gpu.Nvml(library=s2.FakeNvmlLib())),
                         windows=windows or readers.WindowsReader(s2.FakeSource), switch=switch,
                         interval=0.05, recorder=recorder)
     if sensors_on:

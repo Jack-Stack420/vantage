@@ -109,7 +109,9 @@ const Graph = (() => {
         ctx.beginPath(); smoothPath(ctx, pts);
         ctx.strokeStyle = color; ctx.lineWidth = Number(css("--line-w")) * (opts.thin ? 8 / 11 : 1);
         ctx.shadowColor = hexA(color, 0.7); ctx.shadowBlur = 10 * Number(css("--neon"));
+        ctx.setLineDash(s.dash ? [6, 4] : []);
         ctx.stroke();
+        ctx.setLineDash([]);
         ctx.shadowBlur = 0;
       }
     }

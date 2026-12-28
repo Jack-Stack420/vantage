@@ -5,6 +5,7 @@ hardware anything; it only looks at what readers.py already read.
 - Tracker: the lowest and highest value of every row since Vantage started (or since Reset, which only
   forgets these numbers in memory), and how often each GPU slowdown reason was on. Runs in the core,
   so it keeps counting while the window is closed.
+- gpu_cards(gpu data): what every graphics card tells, and what it doesn't and why.
 - gpu_why(gpu data): why the GPU is slowing down, in plain words, from the driver's own reason bits.
 - drive_health(snapshot): a verdict per drive (healthy / keep an eye on it / back it up / unknown) from
   the drive's own SMART counters, as the sensor reader passed them on.
@@ -50,6 +51,31 @@ def _drive_label(n, disk, info):
     return letters or name or f"Drive {n}"
 
 
+def _gpu_group(i):
+    return "GPU" if i == 0 else f"GPU {i + 1}"
+
+
+def _gpu_rows(out, group, g, gd):
+    out.append(_row(group, "load", "Load", g.get("util"), "%"))
+    out.append(_row(group, "temp", "Temperature", g.get("temp"), "°C", heat=GPU_HEAT))
+    out.append(_row(group, "power", "Power", g.get("power"), "W", 1))
+    out.append(_row(group, "gfx", "Core clock", g.get("gfx"), "MHz"))
+    out.append(_row(group, "mem", "Memory clock", g.get("mem"), "MHz"))
+    vram = g.get("vram_used")
+    out.append(_row(group, "vram", "VRAM used", None if _num(vram) is None else vram / GB, "GB", 2))
+    speeds = gd.get("fan_speeds") or []
+    if speeds:
+        for i, (pct, rpm) in enumerate(speeds):
+            label = f"Fan {i + 1}" if len(speeds) > 1 else "Fan"
+            out.append(_row(group, f"fan{i}.pct", f"{label} duty", pct, "%"))
+            if rpm is not None:
+                out.append(_row(group, f"fan{i}.rpm", f"{label} speed", rpm, "rpm"))
+    else:
+        out.append(_row(group, "fan", "Fans", g.get("fan"), "%"))
+    for key, name, value, unit, digits in g.get("more") or []:  # what only this card has
+        out.append(_row(group, key, name, value, unit, digits, heat=GPU_HEAT if key == "hotspot" else None))
+
+
 def rows(snap):
     """Every sensor in the snapshot: [{"id", "group", "name", "value", "unit", "digits", ("warm", "hot")}].
     A sensor that wasn't read this second has value None."""
@@ -57,8 +83,6 @@ def rows(snap):
     if not isinstance(snap, dict):
         return out
     w = (snap.get("windows") or {}).get("latest")
-    g = (snap.get("gpu") or {}).get("latest")
-    gd = (snap.get("gpu") or {}).get("detail") or {}
     r = (snap.get("sensors") or {}).get("reading")
 
     # CPU
@@ -71,30 +95,18 @@ def rows(snap):
         out.append(_row("CPU", "hottest", "Hottest core", cpu.get("hottest"), "°C", heat=CPU_HEAT))
         for name, temp in cpu.get("cores") or []:
             kind = {"P": "P-core", "E": "E-core"}.get(str(name)[:1], "Core")
-            out.append(_row("CPU", f"core.{name}", f"{kind} {str(name)[1:]}", temp, "°C", heat=CPU_HEAT))
+            label = f"Chiplet {str(name)[3:]}" if str(name).startswith("CCD") else f"{kind} {str(name)[1:]}"
+            out.append(_row("CPU", f"core.{name}", label, temp, "°C", heat=CPU_HEAT))
         out.append(_row("CPU", "power", "Package power", cpu.get("power"), "W", 1))
         out.append(_row("CPU", "cores_power", "Cores power", cpu.get("cores_power"), "W", 1))
         if cpu.get("vcore") is not None:
             out.append(_row("CPU", "vcore", "Core voltage", cpu.get("vcore"), "V", 3))
 
-    # GPU
-    if g:
-        out.append(_row("GPU", "load", "Load", g.get("util"), "%"))
-        out.append(_row("GPU", "temp", "Temperature", g.get("temp"), "°C", heat=GPU_HEAT))
-        out.append(_row("GPU", "power", "Power", g.get("power"), "W", 1))
-        out.append(_row("GPU", "gfx", "Core clock", g.get("gfx"), "MHz"))
-        out.append(_row("GPU", "mem", "Memory clock", g.get("mem"), "MHz"))
-        vram = g.get("vram_used")
-        out.append(_row("GPU", "vram", "VRAM used", None if _num(vram) is None else vram / GB, "GB", 2))
-        speeds = gd.get("fan_speeds") or []
-        if speeds:
-            for i, (pct, rpm) in enumerate(speeds):
-                label = f"Fan {i + 1}" if len(speeds) > 1 else "Fan"
-                out.append(_row("GPU", f"fan{i}.pct", f"{label} duty", pct, "%"))
-                if rpm is not None:
-                    out.append(_row("GPU", f"fan{i}.rpm", f"{label} speed", rpm, "rpm"))
-        else:
-            out.append(_row("GPU", "fan", "Fans", g.get("fan"), "%"))
+    # GPU (one group for each card)
+    cards = (snap.get("gpu") or {}).get("all")
+    for i, card in enumerate([snap.get("gpu") or {}] if cards is None else cards):
+        if card.get("latest"):
+            _gpu_rows(out, _gpu_group(i), card["latest"], card.get("detail") or {})
 
     # Memory
     if w:
@@ -111,6 +123,11 @@ def rows(snap):
             out.append(_row("Board", f"f.{name}", name, value, "rpm"))
         for name, value in r.get("volts") or []:
             out.append(_row("Board", f"v.{name}", name, value, "V", 3))
+
+    battery = (w or {}).get("battery")
+    if battery:
+        out.append(_row("Board", "b.Battery charge", "Battery charge", battery.get("percent"), "%"))
+        out.append(_row("Board", "b.Battery power (in or out)", "Battery power (in or out)", battery.get("power"), "W", 1))
 
     # Drives
     disks = (w or {}).get("disks") or {}
@@ -129,7 +146,8 @@ def rows(snap):
 
 
 class Tracker:
-    """Min / max of every row and the GPU's slowdown reasons, since `since`. Thread safe."""
+    """Min / max of every row and the GPU's slowdown reasons, since `since`. Thread safe. A sensor that was never read is left
+    out of view(): every computer has other ones."""
 
     def __init__(self, clock=time.time):
         self.clock = clock
@@ -164,7 +182,7 @@ class Tracker:
                 if v is not None:
                     old["min"] = v if old["min"] is None else min(old["min"], v)
                     old["max"] = v if old["max"] is None else max(old["max"], v)
-            g = ((snap or {}).get("gpu") or {}).get("latest")
+            g = why_card((snap or {}).get("gpu")).get("latest")
             bits = g.get("reasons") if g else None
             if isinstance(bits, int) and not isinstance(bits, bool):
                 self.gpu_samples += 1
@@ -181,20 +199,67 @@ class Tracker:
         """Everything the Hardware screen shows, plain data."""
         with self.lock:
             snap = self.snap
-            table = [dict(row) for row in self.seen.values()]
+            table = [dict(row) for row in self.seen.values() if row["min"] is not None]
             # Rows grouped in screen order; within a group, the order they first came in
-            table.sort(key=lambda row: GROUPS.index(row["group"]) if row["group"] in GROUPS else len(GROUPS))
+            order = {name: i for i, name in enumerate(GROUPS)}
+            table.sort(key=lambda row: (order.get(row["group"].split(" ")[0], len(GROUPS)), row["group"]))
             samples, counts, since = self.gpu_samples, dict(self.reasons), self.since
         shares = [{"name": name, "level": level, "share": counts.get(bit, 0) / samples}
                   for bit, name, level in REASON_ORDER if samples]
         sensors = (snap or {}).get("sensors") or {"state": "off", "detail": "", "reading": None}
         return {"t": (snap or {}).get("t"), "since": since, "demo": bool((snap or {}).get("demo")),
-                "rows": table, "gpu": gpu_why((snap or {}).get("gpu")), "slowdown": shares,
+                "rows": table, "gpu": gpu_why(why_card((snap or {}).get("gpu"))), "slowdown": shares,
+                "why": tells_why((snap or {}).get("gpu")), "cards": gpu_cards((snap or {}).get("gpu")),
                 "gpu_seconds": samples, "drives": drive_health(snap),
                 "sensors": {"state": sensors.get("state"), "detail": sensors.get("detail") or ""}}
 
 
+# ------------------------------------------------------------------ the graphics cards
+def gpu_cards(gpu):
+    """[{"group", "title", "text" (why there are no readings, or ""), "facts": [[label, text]], "notes": [what is missing and
+    why]}] for every graphics card."""
+    out = []
+    for i, card in enumerate((gpu or {}).get("all") or []):
+        g, d, facts = card.get("latest"), card.get("detail") or {}, []
+        if g:
+            def fact(label, value, text):
+                if _num(value) is not None:
+                    facts.append([label, text])
+            top, limit, vram = _num(d.get("max_gfx")), _num(g.get("limit")), _num(d.get("vram"))
+            fact("Load", g.get("util"), f"{_w(g.get('util'))} %")
+            fact("Core clock", g.get("gfx"), f"{_w(g.get('gfx'))} MHz" + (f" of {_w(top)} MHz max" if top else ""))
+            top = _num(d.get("max_mem"))
+            fact("Memory clock", g.get("mem"), f"{_w(g.get('mem'))} MHz" + (f" of {_w(top)} MHz max" if top else ""))
+            fact("Temperature", g.get("temp"), f"{_w(g.get('temp'))} °C")
+            fact("Power", g.get("power"), f"{_w(g.get('power'), 1)} W" + (f" of {_w(limit)} W limit" if limit else ""))
+            used = _num(g.get("vram_used"))
+            fact("VRAM", used, f"{(used or 0) / GB:.1f}" + (f" of {vram / GB:.1f} GB" if vram else " GB"))
+            shared, room = next((v for key, _, v, *_ in g.get("more") or [] if key == "shared"), None), _num(d.get("shared"))
+            fact("Shared RAM", shared, f"{shared or 0:.1f}" + (f" of up to {room / GB:.1f} GB" if room else " GB"))
+            link, best = d.get("link"), d.get("pcie_max")
+            if link:
+                facts.append(["PCIe link", f"Gen {link[0]} x{link[1]}" + (f" (up to Gen {best[0]} x{best[1]})" if best else "")])
+        facts.append(["Type", "Built into the CPU" if d.get("integrated") else "Separate card"])
+        if d.get("driver"):
+            facts.append(["Driver", str(d["driver"])])
+        out.append({"group": _gpu_group(i), "title": str(d.get("name") or "Graphics card"), "facts": facts,
+                    "text": "" if g else card.get("error") or "Waiting for the graphics driver.",
+                    "notes": list(d.get("notes") or []) if g else []})
+    return out
+
+
 # ------------------------------------------------------------------ why the GPU slows down
+def why_card(gpu):
+    """The card gpu_why() is about: NVIDIA's (only its driver tells the reasons), else the main one."""
+    gpu = gpu or {}
+    return next((c for c in gpu.get("all") or [] if (c.get("detail") or {}).get("maker") == "NVIDIA"), gpu)
+
+
+def tells_why(gpu):
+    """Whether there is a card whose driver tells why it slows down."""
+    return (gpu or {}).get("all") is None or (why_card(gpu).get("detail") or {}).get("maker") == "NVIDIA"
+
+
 def _w(v, digits=0):
     v = _num(v)
     return "—" if v is None else f"{v:.{digits}f}"
@@ -264,6 +329,9 @@ def gpu_why(gpu):
         facts.append(["PCIe link", f"Gen {link[0]} x{link[1]}" + (f" (up to Gen {top_link[0]} x{top_link[1]})" if top_link else "")])
     if d.get("driver"):
         facts.append(["Driver", str(d["driver"])])
+    # a laptop's card often has no power limit to tell: leave out what it doesn't say
+    facts = [[k, v.replace(" of — W limit", "")] for k, v in facts if not v.startswith("—")]
+    text = text.replace(" (— W)", "")
     return {"level": level, "headline": headline, "text": text, "active": active, "facts": facts}
 
 

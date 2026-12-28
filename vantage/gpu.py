@@ -45,9 +45,10 @@ FAN_INFO_V1 = ctypes.sizeof(_FanSpeedInfo) | (1 << 24)  # NVML_STRUCT_VERSION(Fa
 
 
 class Nvml:
-    """Reads the first GPU. `library` is for tests (a fake with the same function names)."""
+    """Reads the first GPU, or the one at PCI address `bus` (a computer with more than one NVIDIA card). `library` is for tests
+    (a fake with the same function names)."""
 
-    def __init__(self, path=DLL, library=None):
+    def __init__(self, path=DLL, library=None, bus=None):
         try:
             self.lib = library or ctypes.WinDLL(path)  # the full path: never a stray nvml.dll
         except OSError:
@@ -55,7 +56,10 @@ class Nvml:
         self.device = ctypes.c_void_p()
         self._start("nvmlInit_v2")
         try:
-            self._start("nvmlDeviceGetHandleByIndex_v2", 0, ctypes.byref(self.device))
+            if bus is None:
+                self._start("nvmlDeviceGetHandleByIndex_v2", 0, ctypes.byref(self.device))
+            else:
+                self._start("nvmlDeviceGetHandleByPciBusId_v2", bus.encode("ascii"), ctypes.byref(self.device))
         except NvmlError:
             self.close()
             raise
@@ -125,6 +129,10 @@ class Nvml:
                 "slow_temp": self.slow_temp,
                 "pcie_max": (gen, width) if gen and width else None,
                 "fans": self._number("nvmlDeviceGetNumFans")}
+
+    def index(self):
+        """The driver's number for this card (the power caps are for number 0), or None."""
+        return self._number("nvmlDeviceGetIndex")
 
     def link(self):
         """(generation, lanes) of the PCIe link now (it drops to a slower one when idle), or None."""

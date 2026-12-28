@@ -34,7 +34,8 @@ GB = 1024 ** 3
 
 # What the Overview graphs use, one list each in Recent (all plain numbers or None).
 RECENT_KEYS = ("cpu.load", "cpu.temp", "gpu.load", "gpu.temp", "gpu.power", "ram.used", "gpu.vram",
-               "net.down", "net.up", "game.fps", "game.frame_ms", "game.frame_p99")
+               "net.down", "net.up", "game.fps", "game.frame_ms", "game.frame_p99",
+               *(f"gpu{n}.{what}" for n in (2, 3, 4) for what in ("load", "temp")))  # more than one graphics card
 SESSION_COLUMNS = ("start", "end", "game", "exe", "seconds", "avg_fps", "low1_fps", "max_cpu", "max_gpu",
                    "avg_gpu_util", "fps_seconds", "present_mode")
 SESSION_TEXT = ("game", "exe", "present_mode")
@@ -58,7 +59,8 @@ def extract(snap):
     cpu.power, cpu.clock (MHz), gpu.load, gpu.temp, gpu.power (W), gpu.clock, gpu.vram (bytes), gpu.fan (%),
     ram.used (bytes), net.down / net.up (bytes/s), disk.N.busy (%), disk.N.read / disk.N.write (bytes/s),
     disk.N.temp, dimm.N.temp, board.<name> (°C), fan.<name> (rpm), and during a game game.fps,
-    game.frame_ms and game.frame_p99 (that second's). A value not read is left out."""
+    game.frame_ms and game.frame_p99 (that second's). The other graphics cards are gpu2.load, ... gpu4.*; while a game draws with
+    one of them, gamegpu.temp and gamegpu.power are that card's. A value not read is left out."""
     out = {}
 
     def put(key, value):
@@ -73,6 +75,13 @@ def extract(snap):
         for key, name in (("util", "load"), ("temp", "temp"), ("power", "power"), ("gfx", "clock"),
                           ("vram_used", "vram"), ("fan", "fan")):
             put(f"gpu.{name}", g.get(key))
+    every, game_card = (snap.get("gpu") or {}).get("all") or [], (snap.get("gpu") or {}).get("game")
+    for n, card in enumerate(every[1:4], 2):
+        for key, name in (("util", "load"), ("temp", "temp"), ("power", "power"), ("vram_used", "vram")):
+            put(f"gpu{n}.{name}", (card.get("latest") or {}).get(key))
+        if game_card and card.get("id") == game_card:
+            for name in ("temp", "power"):
+                put(f"gamegpu.{name}", (card.get("latest") or {}).get(name))
     w = (snap.get("windows") or {}).get("latest")
     if w:
         put("cpu.load", w["cpu"].get("total"))
