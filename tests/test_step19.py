@@ -366,7 +366,7 @@ class TestComputers(unittest.TestCase):
         c = make(APU, RTX, libraries={"AMD": lambda place: lib}, playing=playing)
         c.game_pid = 4321
         data = run(c)
-        self.assertEqual([x["detail"]["name"] for x in data["all"]], ["Fake RTX", APU.name])  # the separate one first
+        self.assertEqual([x["detail"]["name"] for x in data["all"]], ["Fake RTX", "AMD Radeon Graphics"])  # the separate one first; names without (TM)
         self.assertEqual(data["game"], RTX.id)
         playing.answer = APU.counter  # the game draws with the built-in one
         for i in range(30):

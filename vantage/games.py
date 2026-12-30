@@ -30,7 +30,7 @@ import threading
 import time
 from ctypes import wintypes
 
-from . import sensors
+from . import LINUX, sensors
 
 TASK = "Vantage-FPS"
 WANT = r"Local\Vantage-FPS-Want"  # held during a play (also in fps-reader.ps1)
@@ -57,6 +57,12 @@ NOT_GAMES = {
     "shellexperiencehost.exe", "lockapp.exe", "taskmgr.exe", "vlc.exe", "mpc-hc64.exe", "mpc-be64.exe",
     "vantage.exe", "python.exe", "pythonw.exe", "llama-server.exe", "ollama.exe", "ollama app.exe", "conhost.exe",
     "windowsterminal.exe", "code.exe", "claude.exe"}
+if LINUX:  # what may lie in a library folder or be put on the Always list there; Wine's own programs
+    NOT_GAMES |= {"steam", "steamwebhelper", "steam-runtime-launcher-service", "reaper", "pressure-vessel-wrap", "pv-adverb", "srt-bwrap",
+                  "gameoverlayui", "heroic", "lutris", "bottles", "mangohud", "gamescope", "gamemoded", "bash", "sh", "dash", "python3",
+                  "firefox", "chrome", "chromium", "brave", "discord", "code", "claude", "gnome-shell", "xwayland", "nautilus", "vlc", "mpv",
+                  "wineserver", "services.exe", "winedevice.exe", "plugplay.exe", "svchost.exe", "rpcss.exe", "tabtip.exe", "wineboot.exe",
+                  "xalia.exe", "iscriptevaluator.exe"}
 BIN = 0.1  # ms: the 1 % low histogram's step
 TOP_MS = 1000.0  # longer frames count as this
 MAX_LIST = 200  # names on the Always / Never lists
@@ -79,7 +85,9 @@ def is_game(path, fills, always, never):
 
 
 def valid_name(text):
-    """An exe name for the Always / Never lists: "game.exe", no folders."""
+    """An exe name for the Always / Never lists: "game.exe", no folders. Linux: any file name."""
+    if LINUX:
+        return (isinstance(text, str) and 1 < len(text) <= 80 and text.strip() == text and "/" not in text and text.isprintable())
     return (isinstance(text, str) and 4 < len(text) <= 80 and text.lower().endswith(".exe")
             and not any(c in text for c in '\\/:*?"<>|') and text.strip() == text)
 
@@ -94,7 +102,7 @@ def change_list(values, name, kind):
     if kind not in LIST_KINDS:
         raise ValueError("expected always, never or none")
     if not valid_name(name):
-        raise ValueError("Type a program's file name, such as game.exe (no folders)")
+        raise ValueError("Type a program's file name (no folders)" if LINUX else "Type a program's file name, such as game.exe (no folders)")
     name = name.lower()
     if kind == "always" and name in NOT_GAMES:
         raise ValueError(f"{name} is never counted as a game (browsers, launchers, Vantage itself)")

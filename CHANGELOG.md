@@ -7,6 +7,18 @@ middle number (0.13.1 -> 0.14.0), a fix the last one (0.14.0 -> 0.14.1). Commits
 The versions up to 0.14.0 were worked out afterwards from the git history (the commit is in brackets); the app itself said
 0.1.0 all that time.
 
+## 0.24.0 - 2026-12-30
+- **Vantage runs on Linux too**, from the same code as on Windows. Two downloads: the Windows zip as before, and `Vantage-<version>-linux.deb` for
+  Ubuntu 24.04 (README: which other systems should work and which don't). Settings and history of earlier versions stay, on both.
+- **The Linux version** was built separately until now, with its own numbers 0.19.0 to 0.23.0 that aren't the ones below. It has every screen: Overview,
+  Gaming, Overlay, Hardware, History, Mini panel and Settings, a tray icon, alerts and hotkeys, all without admin rights. FPS comes from MangoHud, only if you
+  switch that on. Not there yet: drive health, temperatures in the tray, starting with the system, power caps.
+- **One set of rules for both**: the drives' order, names and space, graphics cards of any maker and any number, what is hidden when a computer
+  doesn't have it, and the tidied names.
+- Linux, new in this version: a **battery** card on laptops, "This computer" in Settings > About, `--graphics` for bug reports, a processor's
+  name on the Hardware screen, and a reading that a graphics card never gives is left out of the overlay and the mini panel.
+- Windows: names of the mainboard and of AMD and Intel graphics are tidied: the maker once in front, no "(TM)" or "Co., Ltd.". Nothing else looks different.
+
 ## 0.20.1 - 2026-12-30
 - **A small partition no longer shows "0 of 0 GB"**: small amounts are in MB (or KB), such as "20 of 500 MB", on a USB stick with only a small
   partition on it.

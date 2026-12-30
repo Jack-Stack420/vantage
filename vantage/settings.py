@@ -1,4 +1,4 @@
-"""data\\settings.json: load(), save() and check().
+"""data\\settings.json (Linux: ~/.config/vantage/settings.json): load(), save() and check().
 
 save() keeps every key it finds in the file, also ones this version doesn't know, and writes atomically
 (a temp file, then a rename), so a crash never leaves half a file. A missing or broken file gives the
@@ -12,9 +12,9 @@ Start with Windows is not a setting here: it is whether Vantage's shortcut is in
 import json
 import os
 
-from . import DATA, hotkeys, themes
+from . import CONFIG, LINUX, hotkeys, themes
 
-PATH = os.path.join(DATA, "settings.json")
+PATH = os.path.join(CONFIG, "settings.json")
 DEFAULTS = {
     "last_screen": "overview",
     "sensors": True,  # run Vantage's sensor reader (task Vantage-Sensors) while Vantage runs
@@ -72,6 +72,9 @@ LIMITS = {
 }
 BOOLS = ("sensors", "alerts", "notify", "alert_gpu_slowdown", "alert_fan_stop", "close_to_tray", "tray_temps",
          "power_caps")
+if LINUX:  # FPS through MangoHud, which loads into the game: only if the user asks for it (Gaming screen, linux/mangohud.py)
+    DEFAULTS["mangohud"] = False
+    BOOLS += ("mangohud",)
 PANEL_BOOLS = ("mini_panel", "mini_click_through", "overlay_auto")  # on the Mini panel / Overlay screens
 CHOICES = {"temp_unit": ("C", "F"), "net_unit": ("Mbps", "MBps"), "mini_opacity": (100, 85, 70, 50),
            "overlay_corner": ("top-left", "top-right", "bottom-left", "bottom-right"),

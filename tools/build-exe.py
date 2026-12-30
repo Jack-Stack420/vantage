@@ -43,7 +43,8 @@ BESIDE = ["tools/setup-vantage.ps1", "tools/sensor-reader.ps1", "tools/fps-reade
           "LICENSE", "THIRD-PARTY-NOTICES.md", "CHANGELOG.md", "docs/screenshots"]
 # never needed by Vantage, only pulled in "just in case"
 EXCLUDE = ["tkinter", "_tkinter", "unittest", "pydoc", "pydoc_data", "test", "pip", "setuptools", "pkg_resources", "PIL", "numpy",
-           "PyQt5", "PyQt6", "PySide2", "PySide6", "qtpy", "gi", "cefpython3", "pythonwin", "win32ui", "adodbapi", "PyInstaller"]
+           "PyQt5", "PyQt6", "PySide2", "PySide6", "qtpy", "gi", "cefpython3", "pythonwin", "win32ui", "adodbapi", "PyInstaller",
+           "vantage.linux"]  # the last one: only Linux uses it (its own download: build-deb.py)
 # whose licence texts go into licenses\ (the libraries packed into _internal\, and PyInstaller's starter in Vantage.exe)
 LIBRARIES = ["pywebview", "pythonnet", "clr_loader", "bottle", "proxy_tools", "pywin32", "psutil", "cffi", "pycparser",
              "typing_extensions", "pyinstaller"]

@@ -9,7 +9,9 @@ elevated script run only on a button press.)
 import ctypes
 import os
 
-DLL = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "nvml.dll")
+from . import LINUX
+
+DLL = "libnvidia-ml.so.1" if LINUX else os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "nvml.dll")
 # the bits of nvmlDeviceGetCurrentClocksThrottleReasons
 REASONS = [(0x1, "idle"), (0x2, "application clock setting"), (0x4, "power limit"),
            (0x8, "hardware slowdown"), (0x10, "sync boost"), (0x20, "software thermal slowdown"),
@@ -50,8 +52,10 @@ class Nvml:
 
     def __init__(self, path=DLL, library=None, bus=None):
         try:
-            self.lib = library or ctypes.WinDLL(path)  # the full path: never a stray nvml.dll
+            self.lib = library or (ctypes.CDLL if LINUX else ctypes.WinDLL)(path)  # Windows: the full path, never a stray nvml.dll
         except OSError:
+            if LINUX:
+                raise NvmlError(f"The NVIDIA driver's library ({path}) isn't installed.") from None
             raise NvmlError(f"nvml.dll was not found ({path}). It comes with the NVIDIA driver.") from None
         self.device = ctypes.c_void_p()
         self._start("nvmlInit_v2")

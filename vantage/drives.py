@@ -7,6 +7,9 @@
 Within a kind they go by drive letter. Nothing depends on Windows' disk numbers, which say nothing about which drive matters and
 can change at any start.
 
+The same on Linux, with other facts (linux/disks.py). There a drive has no letters: "letters" are the folders it is used at, which aren't
+part of its name ("Main drive · SSD"), and within a kind the drives go by their own number, so mounting one doesn't move it.
+
 - arrange(): the list, from what the readers know. Plain logic: nothing is asked here.
 - space(): how full a drive is, in words, for every place that shows it. Only its volumes with a letter can be asked.
 - Register: which drive is which. Each gets a number of its own ("key") that stays with it: its history ("disk.<key>.temp"), its
@@ -14,8 +17,9 @@ can change at any start.
   these are written anywhere.
 - Names.apply(snapshot, facts): puts the list into a snapshot as snapshot["drives"]; listed(snapshot) gives it to everyone else.
 
-Facts come from winperf.WindowsSource.facts(): {disk number: {"model", "size", "ssd" (None: not known), "nvme", "bus" (its name),
-"external", "main", "ident"}}, each of them missing or None where the drive doesn't tell. The ident goes no further than the hash.
+Facts come from winperf.WindowsSource.facts() and linux/perf.LinuxSource.facts(): {disk number: {"model", "size", "ssd" (None: not known), "nvme", "bus" (its name),
+"external", "main", "ident", Linux also "maker" (PCI number) and "part_of" (the folder of a volume that spans several drives and is
+counted on another one)}}, each of them missing or None where the drive doesn't tell. The ident goes no further than the hash.
 """
 import hashlib
 import json
@@ -23,7 +27,7 @@ import os
 import secrets
 import time
 
-from . import DATA, names
+from . import DATA, LINUX, names
 
 PATH = os.path.join(DATA, "drives.json")
 FIRST_NEW = 100  # keys of drives that come later: never one of Windows' disk numbers, which older history used
@@ -50,7 +54,7 @@ def _type(ssd, fact):
 
 def arrange(disks, infos=None, facts=None, keys=None, kinds=None):
     """The drives, main one first: [{"n" (Windows' disk number, as in the readings), "key", "main", "letters", "what", "type", "head",
-    "detail", "size" (bytes or None), "name", "raw", "bus"}]. disks: Windows' readings, infos: the sensor reader's, both by disk number as text. keys: {n:
+    "detail", "size" (bytes or None), "name", "raw", "bus", "part_of"}]. disks: Windows' readings, infos: the sensor reader's, both by disk number as text. keys: {n:
     key}. kinds: {key: (ssd, nvme)} the sensor reader told before, for drives that don't tell Windows; it is added to."""
     infos, facts, keys, kinds = infos or {}, facts or {}, keys or {}, {} if kinds is None else kinds
     found = []
@@ -63,22 +67,23 @@ def arrange(disks, infos=None, facts=None, keys=None, kinds=None):
             told = kinds.get(key, (None, False))
             ssd, nvme = told[0] if ssd is None else ssd, nvme or told[1]  # behind a RAID driver only the sensor reader sees NVMe
         letters = sorted((disks.get(n) or {}).get("letters") or [])
+        shown = [x for x in letters if not x.startswith("/")]  # a folder (Linux) is no name for a drive
         main = bool(fact.get("main"))
         speed = 0 if nvme else {True: 1, False: 2}.get(ssd, 3)
         external = bool(fact.get("external"))
-        order = (not main, n not in disks, external, 0 if external else speed, letters[0] if letters else "~",
+        order = (not main, n not in disks, external, 0 if external else speed, shown[0] if shown else "~",
                  (0, int(key), "") if key.isdigit() else (1, 0, key))
-        found.append((order, n, key, main, letters, ssd, fact, info))
+        found.append((order, n, key, main, letters, shown, ssd, fact, info))
     found.sort(key=lambda f: f[0])
     out = []
-    for i, (_, n, key, main, letters, ssd, fact, info) in enumerate(found):
+    for i, (_, n, key, main, letters, shown, ssd, fact, info) in enumerate(found):
         raw = " ".join(str(fact.get("model") or info.get("name") or "").split())[:80]
-        product = " ".join(names.drive(raw)).strip()
-        what = _place(i, main) + (f" ({' '.join(letters)})" if letters else "")
+        product = " ".join(names.drive(raw, fact.get("maker"))).strip()
+        what = _place(i, main) + (f" ({' '.join(shown)})" if shown else "")
         kind = _type(ssd, fact)
         out.append({"n": n, "key": key, "main": main, "letters": letters, "what": what, "type": kind, "head": _join(what, kind),
                     "detail": _join(product, names.size(fact.get("size"))), "size": fact.get("size"), "name": _join(what, kind, product), "raw": raw,
-                    "bus": fact.get("bus") or ""})
+                    "bus": fact.get("bus") or "", "part_of": fact.get("part_of")})
     return out
 
 
@@ -105,20 +110,28 @@ def space(drive, volumes, there=True):
     letters = drive["letters"]
     if not there:
         return {"text": "", "note": "", "percent": None}
+    if not letters and LINUX:
+        if drive.get("part_of"):
+            return {"text": "Counted on another drive", "percent": None,
+                    "note": f"It holds a part of {drive['part_of']}, which spans several drives and is counted once."}
+        return {"text": "Not mounted", "note": "Its space can be read once the drive is opened, for example in Files.", "percent": None}
     if not letters:
         return {"text": "No drive letter", "note": "Windows gives it no letter, so its space can't be shown.", "percent": None}
     read = {x: volumes[x] for x in letters if (volumes.get(x) or {}).get("total")}
     failed = " and ".join(x for x in letters if x not in read)
     if not read:
         return {"text": "Space can't be read", "percent": None,
-                "note": f"Windows can't read {failed}. The drive may be locked, not formatted, or made for another system."}
+                "note": f"Linux can't read {failed}. It may be damaged, or open to another user only." if LINUX else f"Windows can't read {failed}. The drive may be locked, not formatted, or made for another system."}
     total = sum(v["total"] for v in read.values())
     used = min(total, max(0, total - sum(v.get("free") or 0 for v in read.values())))
     note, whole = "", drive.get("size")
     if failed:
-        note = f"Without {failed}, which Windows can't read."
+        note = f"Without {failed}, which {'Linux' if LINUX else 'Windows'} can't read."
     elif names.size(whole) and total < whole / 2:
         number, unit = _amount(total)
+        if LINUX:
+            return {"text": _of(used, total), "note": f"Only {number} {unit} of this {names.size(whole)} drive is mounted. The rest isn't counted.",
+                    "percent": used / total * 100}
         some = " and ".join(letters)
         note = f"{some} {'is' if len(letters) == 1 else 'are'} only {number} {unit} of this {names.size(whole)} drive. The rest has no drive letter."
     return {"text": _of(used, total), "note": note, "percent": used / total * 100}
@@ -163,8 +176,10 @@ class Register:
         try:
             with open(path or "", encoding="utf-8") as f:
                 data = json.load(f)
-            drives = {str(k): int(v) for k, v in data["drives"].items()}
-            self.salt, self.next, self.drives = str(data["salt"]), max([int(data["next"]), *(v + 1 for v in drives.values())]), drives
+            # {"n": number, ...}: the Linux version up to 0.22.0. The numbers are what its history uses, so they stay
+            drives = {str(k): int(v["n"] if isinstance(v, dict) else v) for k, v in data["drives"].items()}
+            start = FIRST_NEW if any(isinstance(v, dict) for v in data["drives"].values()) else data["next"]
+            self.salt, self.next, self.drives = str(data["salt"]), max([int(start), *(v + 1 for v in drives.values())]), drives
         except FileNotFoundError:
             pass  # none yet
         except OSError:
@@ -244,7 +259,10 @@ class Names:
 
     def _not_theirs(self, snap, disks, infos, idents):
         """The disk numbers whose sensor readings are of a drive that isn't there any more. The sensor reader finds the drives once,
-        when it starts, so after a swap it still tells the old drive's numbers under the new one's disk number."""
+        when it starts, so after a swap it still tells the old drive's numbers under the new one's disk number. On Linux the sensors
+        use the same numbers as everything else, and no number is given twice while Vantage runs."""
+        if LINUX:
+            return {n for n in infos if n not in disks}
         if not infos and (snap.get("sensors") or {}).get("state") != "on":
             self._sensor = {}  # it was stopped: it looks again when it starts
         out = set()

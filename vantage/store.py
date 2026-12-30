@@ -36,6 +36,7 @@ GB = 1024 ** 3
 RECENT_KEYS = ("cpu.load", "cpu.temp", "gpu.load", "gpu.temp", "gpu.power", "ram.used", "gpu.vram",
                "net.down", "net.up", "game.fps", "game.frame_ms", "game.frame_p99",
                *(f"gpu{n}.{what}" for n in (2, 3, 4) for what in ("load", "temp")))  # more than one graphics card
+DISK_TOTALS = ("disk.read", "disk.write")  # Linux: all drives together, for the Overview's graph (not in the history)
 SESSION_COLUMNS = ("start", "end", "game", "exe", "seconds", "avg_fps", "low1_fps", "max_cpu", "max_gpu",
                    "avg_gpu_util", "fps_seconds", "present_mode")
 SESSION_TEXT = ("game", "exe", "present_mode")
@@ -77,7 +78,7 @@ def extract(snap):
             put(f"gpu.{name}", g.get(key))
     every, game_card = (snap.get("gpu") or {}).get("all") or [], (snap.get("gpu") or {}).get("game")
     for n, card in enumerate(every[1:4], 2):
-        for key, name in (("util", "load"), ("temp", "temp"), ("power", "power"), ("vram_used", "vram")):
+        for key, name in (("util", "load"), ("temp", "temp"), ("power", "power"), ("gfx", "clock"), ("vram_used", "vram"), ("fan", "fan")):
             put(f"gpu{n}.{name}", (card.get("latest") or {}).get(key))
         if game_card and card.get("id") == game_card:
             for name in ("temp", "power"):
@@ -113,6 +114,15 @@ def extract(snap):
         put("game.fps", now.get("fps"))
         put("game.frame_ms", now.get("ms"))
         put("game.frame_p99", now.get("p99"))
+    return out
+
+
+def disk_totals(values):
+    """{"disk.read", "disk.write"}: the drives' rates in extract()'s answer added up; None if none was read."""
+    out = {}
+    for key in DISK_TOTALS:
+        found = [v for k, v in values.items() if k.startswith("disk.") and k.endswith(key[4:]) and k != key]
+        out[key] = sum(found) if found else None
     return out
 
 
@@ -223,6 +233,12 @@ class Store:
         with self.lock:
             return sorted(name for (name,) in self.db.execute(
                 "SELECT name FROM metric WHERE id IN (SELECT DISTINCT m FROM minute)"))
+
+    def names(self):
+        """Every metric ever stored, also one with no minutes left (metrics() looks through all minutes for that)."""
+        self.open()
+        with self.lock:
+            return sorted(self.ids)
 
     def series(self, metric, since, until, step=60):
         """[(bucket start, avg, min, max)] for `metric` in [since, until), in buckets of `step` seconds

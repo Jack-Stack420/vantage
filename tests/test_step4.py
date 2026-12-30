@@ -19,7 +19,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 
-from vantage import core, hardware, readers, sensors, uiwin  # noqa: E402
+from vantage import LINUX, core, hardware, readers, sensors, uiwin  # noqa: E402
 
 QUICK = "--quick" in sys.argv
 UI = os.path.join(ROOT, "vantage", "ui")
@@ -395,7 +395,7 @@ class TestPage(unittest.TestCase):
         render = render[:render.index("\n}\n")]
         for text in ("esc(r.short || r.name)", "esc(head)", "esc(detail)", "esc(d.head ||", "esc(d.detail)"):
             self.assertIn(text, render)
-        self.assertNotRegex(render, r"\$\{r\.name\}|\$\{d\.title\}")
+        self.assertNotRegex(render, r"\$\{r\.name\}|\$\{d\.(title|head|detail)\}")
 
 
 class TestReadOnly(unittest.TestCase):

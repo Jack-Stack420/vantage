@@ -55,17 +55,24 @@ happens on the main thread in run().
 """
 import os
 import queue
+import signal
 import subprocess
 import sys
 import threading
 import time
 
-import win32api
-import win32con
-import win32gui
-import win32process
-
-from . import NAME, VERSION, alerts, games, history, hotkeys, icon, link, minitext, power, readers, screens, settings, startup, themes, uiproc, winperf
+from . import LINUX, MISSING
+if LINUX:
+    from .linux import app as linux_app
+    from .linux import games as linux_games
+    from .linux import perf as winperf  # the same names: top_memory()
+else:
+    import win32api
+    import win32con
+    import win32gui
+    import win32process
+    from . import winperf
+from . import NAME, VERSION, alerts, games, history, hotkeys, icon, link, minitext, power, readers, screens, settings, startup, themes, uiproc
 from .uiproc import UI_LOG
 
 ENV_SCREEN = "VANTAGE_SCREEN"
@@ -98,6 +105,7 @@ class UiProcess:
         """proc: one uiproc.launch() already started (vantage.py, at launch); otherwise start() does."""
         self.env, self.extra, self.log_path = env, tuple(extra), log_path
         self.proc = proc
+        self.front, self.front_until = False, float("-inf")  # Linux: is it in front, and until when it was
 
     def start(self):
         self.proc = uiproc.launch(self.env, self.extra, self.log_path)
@@ -116,10 +124,14 @@ class UiProcess:
 
     def in_front(self):
         """True if the window is the one the user is working in."""
+        if LINUX:  # it tells the core itself (linux/window.py). The hotkey's own key press can take the focus for a moment
+            return self.running() and (self.front or time.monotonic() - self.front_until < 0.7)
         hwnd = window_of(self.pid) if self.running() else 0
         return bool(hwnd) and win32gui.GetForegroundWindow() == hwnd and not win32gui.IsIconic(hwnd)
 
     def bring_forward(self):
+        if LINUX:
+            return linux_app.ask(self, signal.SIGUSR2)
         hwnd = window_of(self.pid) if self.running() else 0
         if not hwnd:
             return False
@@ -135,7 +147,11 @@ class UiProcess:
         """Ask the window to close; end the process if it doesn't within `wait` seconds."""
         if not self.running():
             return
-        hwnd = window_of(self.pid)
+        hwnd = 0
+        if LINUX:
+            linux_app.ask(self, signal.SIGTERM)
+        else:
+            hwnd = window_of(self.pid)
         if hwnd:
             try:
                 win32gui.PostMessage(hwnd, win32con.WM_CLOSE, 0, 0)
@@ -144,8 +160,13 @@ class UiProcess:
         try:
             self.proc.wait(wait)
         except subprocess.TimeoutExpired:
+            if LINUX:
+                linux_app.dump(self)
             self.proc.kill()
-            self.proc.wait(3)
+            try:
+                self.proc.wait(3)
+            except subprocess.TimeoutExpired:
+                pass  # the system lets go of it later
 
     def read_output(self):
         """Only when started without a log file (the self-test)."""
@@ -160,7 +181,7 @@ class UiProcess:
 class Core:
     def __init__(self, tray=None, make_ui=None, settings_path=settings.PATH, selftest=False, readers=None,
                  startup_folder=None, make_mini=None, make_games=None, make_overlay=None, power=None,
-                 icon_places=None, icon_folder=icon.FOLDER, server=None, first_ui=None):
+                 icon_places=None, icon_folder=icon.FOLDER, server=None, first_ui=None, actions=None, shortcut=None, beat=None):
         """readers: a readers.Readers to start with run() and stop at close(), or None (tests, self-test).
         startup_folder: where Start with Windows puts its shortcut (None: the user's Startup folder).
         make_mini: makes the mini panel, make_mini(x, y, opacity, through) -> a minipanel.MiniPanel (None: no
@@ -174,14 +195,18 @@ class Core:
         left alone). icon_folder: where the themes' .ico files are kept.
         server: a link.Server not started yet, whose env() a window process already has (None: one of its own).
         first_ui: that window process (a UiProcess), started by vantage.py before this module was read; it waits for
-        the link until run() starts it, then counts as the window run() opens."""
+        the link until run() starts it, then counts as the window run() opens.
+        actions: the queue run() listens to when there is no tray to bring one (None: a new one).
+        shortcut: Linux: a linux.shortcut.Shortcut for the hotkey (there the tray has none).
+        beat: Linux: called on every turn of run()'s loop, for the watchdog (linux/watchdog.py)."""
+        self.beat = beat or (lambda: None)
         self.tray = tray
         self.readers = None if selftest else readers
         self.selftest = selftest
         self.settings_path = settings_path
         self.settings = settings.load(settings_path)
         self.lock = threading.Lock()  # guards settings, goto and the hello flag
-        self.actions = tray.actions if tray else queue.Queue()
+        self.actions = tray.actions if tray else actions or queue.Queue()
         self.make_ui = make_ui or (lambda env: UiProcess(env).start())
         self.link = server or link.Server(self.handle)
         self.link.handler = self.handle
@@ -194,6 +219,10 @@ class Core:
         self.selftest_done = threading.Event()
         self.stopped = False
         self.startup_folder = startup_folder
+        self.shortcut = None if selftest else shortcut
+        self._shortcut_known = {}  # Linux: {name: {"on", "text"}} as the desktop last said
+        self.token = ""  # Linux: the desktop's permission to put the window in front, for the next time that is asked
+        self._trayless = None  # since when there is neither a window nor a tray icon
         self.closing = False  # the core itself is closing the window (tray menu, hotkey), not the user
         self.hotkey_state = {}
         self.save_lock = threading.Lock()  # one settings.save() at a time (link threads and the main loop)
@@ -216,8 +245,8 @@ class Core:
         self._history = {}  # range: (when, answer); link threads, under self.lock
         self._memory = None  # (when, answer), under self.lock
         self.alerts = None
-        if self.readers is not None:
-            self.alerts = alerts.Alerts(settings.clean(self.settings), notify=self._alert_notify)
+        if self.readers is not None and "alerts" not in MISSING:
+            self.alerts = alerts.Alerts(settings.clean(self.settings), notify=self._alert_notify, linux=LINUX)
             self.readers.alerts = self.alerts
 
     # ---- link thread(s)
@@ -228,11 +257,24 @@ class Core:
                 screen = screens.valid(self.settings.get("last_screen"))
                 theme = settings.clean(self.settings)["theme"]
             return {"name": NAME, "version": VERSION, "tray": bool(self.tray and self.tray.alive),
-                    "screen": screen, "selftest": self.selftest, "theme": theme}
+                    "screen": screen, "selftest": self.selftest, "theme": theme, "linux": LINUX, "missing": list(MISSING)}
         if name == "poll":
             with self.lock:
                 goto, self.goto = self.goto, None
             return {"goto": goto}
+        if name == "front":  # Linux: the window came to the front or left it
+            ui, on = self.ui, bool(args and args[0])
+            if ui is not None:
+                if getattr(ui, "front", False) and not on:
+                    ui.front_until = time.monotonic()
+                ui.front = on
+            return True
+        if name == "token":
+            with self.lock:
+                token, self.token = self.token, ""
+            return token
+        if name == "set_shortcut":  # Linux: a hotkey on or off, in the desktop's own keyboard settings
+            return self._set_shortcut(*((list(args) + [None, "window"][len(args):])[:2]))
         if name == "set_screen":
             screen = screens.valid(args[0] if args else None)
             with self.lock:
@@ -269,6 +311,8 @@ class Core:
             return recorder.info() if recorder else None
         if name == "history":
             return self._history_view(args[0] if args else None)
+        if name == "usage":  # the History screen on Linux: CPU, memory, drives and network
+            return self._usage_view(args[0] if args else None)
         if name == "session":
             return self._session_view(args[0] if args else None)
         if name == "memory":
@@ -314,6 +358,8 @@ class Core:
                 return dict(self._overlay_view(), ok=False, error="Not shown in the self-test.")
             if self.overlay is None:
                 return dict(self._overlay_view(), ok=False, error="The overlay could not start; see data\\logs.")
+            if LINUX and on and self.overlay.problem():
+                return dict(self._overlay_view(), ok=False, error=self.overlay.problem())
             with self.lock:
                 self.overlay_on = on
             return dict(self._overlay_view(), ok=True, error=None)
@@ -352,6 +398,9 @@ class Core:
                 now = state.get(name) or "no tray"
             out[name] = {"key": key, "text": text, "state": now, "label": hotkeys.LABELS[name],
                          "step": hotkeys.STEP.get(name)}
+            if self.shortcut is not None:  # Linux: what the desktop had for it when it was last asked
+                known = self._shortcut_known.get(name) or {"on": False, "text": ""}
+                out[name].update(text=known["text"], state="ok" if known["on"] else "off")
         return out
 
     def _settings_view(self):
@@ -360,6 +409,7 @@ class Core:
         return {"values": values, "limits": {k: list(v) for k, v in settings.LIMITS.items()},
                 "off_allowed": list(settings.OFF_ALLOWED), "defaults": {k: settings.DEFAULTS[k] for k in values},
                 "startup": self._startup(), "hotkeys": self._hotkey_view(values),
+                **({"shortcut": self._shortcut_view(values)} if LINUX else {}),
                 "tray": bool(self.tray and self.tray.alive), "sensor_switch": bool(self.readers and self.readers.switch),
                 "selftest": self.selftest, "themes": [list(n) for n in themes.NAMES],
                 "theme_vars": themes.css_vars(values["theme"])}
@@ -375,7 +425,15 @@ class Core:
         if self.selftest:
             return {"ok": False, "error": "Not saved in the self-test.", "settings": self._settings_view()}
         new = dict(current, **{key: value})
-        if key in settings.HOTKEYS:
+        if key in settings.HOTKEYS and self.shortcut is not None:
+            now, name = self.shortcut.status(), settings.HOTKEYS[key]
+            if now["why"] == linux_app.LATE:
+                return {"ok": False, "error": now["why"], "settings": self._settings_view()}
+            if now["keys"][name]["on"]:  # it is in use: change it there too
+                problem = self.shortcut.set(value, name)
+                if problem:
+                    return {"ok": False, "error": problem, "settings": self._settings_view()}
+        elif key in settings.HOTKEYS:
             problem = self._apply_hotkeys(new, key, current)
             if problem:
                 return {"ok": False, "error": problem, "settings": self._settings_view()}
@@ -389,6 +447,29 @@ class Core:
         if key == "sensors" and self.readers is not None:
             self.readers.set_sensors(value)
         return {"ok": True, "value": value, "error": None, "settings": self._settings_view()}
+
+    def _shortcut_view(self, values):
+        """The hotkeys on Linux: what the desktop has now, and the keys each would get. "on" and "text" are the window's."""
+        now = self.shortcut.status() if self.shortcut is not None else {"available": self.selftest, "on": False, "text": "", "why": "", "keys": {}}
+        if now["why"] != linux_app.LATE:
+            self._shortcut_known = now["keys"]
+            self.hotkey_state = {name: "ok" for name, k in now["keys"].items() if k["on"]}
+        keys = {}
+        for key, name in settings.HOTKEYS.items():
+            has = now["keys"].get(name) or {"on": False, "text": ""}
+            keys[name] = dict(has, text=has["text"] or values[key] or settings.DEFAULTS[key])
+        return dict(now, text=keys["window"]["text"], keys=keys)
+
+    def _set_shortcut(self, on, name="window"):
+        """{"ok", "error", "settings"}"""
+        key = next((k for k, n in settings.HOTKEYS.items() if n == name), None)
+        if not isinstance(on, bool) or self.shortcut is None or key is None:
+            error = "Not changed in the self-test." if self.selftest else "The hotkey can't be changed here."
+        else:
+            with self.lock:
+                text = settings.clean(self.settings)[key] or settings.DEFAULTS[key]
+            error = self.shortcut.set(text if on else "", name)
+        return {"ok": error is None, "error": error, "settings": self._settings_view()}
 
     def _apply_hotkeys(self, values, changed=None, before=None):
         """Register the hotkeys in `values` with the tray. If the one just changed is taken by another
@@ -419,6 +500,8 @@ class Core:
                      "panel": self.mini is not None, "has_tray": bool(self.tray and self.tray.alive),
                      "hotkey": hk["text"], "hotkey_state": hk["state"], "selftest": self.selftest,
                      "opacities": list(settings.CHOICES["mini_opacity"])})
+        if LINUX and self.mini is not None:  # why it can't be shown, and whether the desktop keeps it on top ("x11") or not
+            view.update(problem=self.mini.problem(), backend=self.mini.panels.backend)
         return view
 
     def _overlay_view(self):
@@ -440,7 +523,7 @@ class Core:
                 "bg": values["overlay_bg"], "auto": values["overlay_auto"], "shown": on and self.overlay is not None,
                 "alive": self.overlay is not None, "playing": isinstance(play, dict), "hotkey": hk["text"],
                 "hotkey_state": hk["state"], "has_tray": bool(self.tray and self.tray.alive),
-                "selftest": self.selftest}
+                "selftest": self.selftest, **({"problem": self.overlay.problem()} if LINUX and self.overlay is not None else {})}
 
     def _games_view(self):
         """The game going on, the FPS reader's state, the latest sessions (newest first) and the lists."""
@@ -448,6 +531,10 @@ class Core:
             always, never = (sorted(x) for x in games.lists(self.settings))
         out = {"view": None, "sessions": [], "library": [], "error": None, "always": always, "never": never,
                "max_list": games.MAX_LIST, "selftest": self.selftest}
+        if LINUX:
+            with self.lock:
+                on = settings.clean(self.settings)["mangohud"]
+            out["mangohud"] = linux_games.demo_view() if self.selftest else linux_games.view(self.games, on)
         if self.selftest:
             t = round(time.time(), 1)
             out["view"] = games.demo_view(t)
@@ -483,6 +570,21 @@ class Core:
         out = history.view(recorder.store if recorder else None, rng, now, play)
         with self.lock:
             self._history[rng] = (now, out)
+        return out
+
+    def _usage_view(self, rng):
+        """CPU, memory, drives and network over range `rng` (history.usage_view), kept like _history_view's answers."""
+        rng, now = history.valid(rng), time.time()
+        if self.selftest:
+            return history.usage_demo(rng, round(now))
+        with self.lock:
+            kept = self._history.get(("usage", rng))
+        if kept and 0 <= now - kept[0] < HISTORY_KEEP:
+            return kept[1]
+        recorder = getattr(self.readers, "recorder", None)
+        out = history.usage_view(recorder.store if recorder else None, rng, now)
+        with self.lock:
+            self._history[("usage", rng)] = (now, out)
         return out
 
     def _session_view(self, sid):
@@ -566,8 +668,11 @@ class Core:
 
     def _game_settings(self):
         with self.lock:
-            return {k: list(self.settings.get(k) or []) if isinstance(self.settings.get(k), list) else []
-                    for k in ("games_always", "games_never")}
+            out = {k: list(self.settings.get(k) or []) if isinstance(self.settings.get(k), list) else []
+                   for k in ("games_always", "games_never")}
+            if LINUX:
+                out["mangohud"] = settings.clean(self.settings)["mangohud"]
+            return out
 
     def start_games(self):
         """Start the game watcher (main thread, once). A watcher that can't start only means no FPS."""
@@ -708,6 +813,9 @@ class Core:
         with self.lock:
             on = self.overlay_on
         if overlay is not None:
+            if LINUX and on and overlay.problem():
+                with self.lock:
+                    on = self.overlay_on = False
             done = self._overlay_applied
             look = (values["overlay_corner"], values["overlay_size"], values["overlay_bg"])
             if done.get("look") != look:
@@ -777,7 +885,7 @@ class Core:
 
     def _alert_notify(self, title, text):
         """An alert's Windows notification (readers thread). A click on it opens Settings, where alerts are listed."""
-        return bool(self.tray and self.tray.alive and self.tray.notify(title, text, warning=True, place=alerts.PLACE))
+        return bool(self.tray and (self.tray.alive or LINUX) and self.tray.notify(title, text, warning=True, place=alerts.PLACE))
 
     # ---- main thread
     def open_window(self, place=None):
@@ -793,6 +901,9 @@ class Core:
             env[ENV_SCREEN] = screens.valid(place)
         with self.lock:
             self.ui_hello = False
+            token, self.token = self.token, ""
+        if token:
+            env["XDG_ACTIVATION_TOKEN"] = env["DESKTOP_STARTUP_ID"] = token
         self.ui_started = time.time()
         self.ui = self.make_ui(env)
         self._window_state(True)
@@ -819,6 +930,21 @@ class Core:
         if self.tray:
             self.tray.window_open = is_open
 
+    def _no_way_back(self, wait=10.0):
+        """Linux: the window is closed and the tray icon went away (the desktop's extension was switched off): after a moment
+        the window comes back, so Vantage never runs where nobody can reach it. False: the session is over, quit."""
+        if not LINUX or self.tray is None or self.tray.alive or self.ui is not None:
+            self._trayless = None
+            return True
+        if getattr(self.tray, "closed", False):
+            return False
+        now = time.monotonic()
+        self._trayless = self._trayless or now
+        if now - self._trayless >= wait:
+            self._trayless = None
+            self.open_window()
+        return True
+
     def _check_ui(self):
         """Notice a window process that ended. Returns False if Vantage should quit."""
         if self.ui is None or self.ui.running():
@@ -842,9 +968,14 @@ class Core:
         return True
 
     def _failed(self, code):
-        text = f"The {NAME} window could not open (code {code}). Details are in data\\logs\\ui.log."
-        if self.tray and self.tray.alive:
+        where = UI_LOG if LINUX else "data\\logs\\ui.log"
+        text = f"The {NAME} window could not open (code {code}). Details are in {where}."
+        if LINUX and self.tray and self.tray.alive:  # the desktop may take its time: not on the main thread
+            threading.Thread(target=self.tray.notify, args=(NAME, text, True), daemon=True, name="notify").start()
+        elif self.tray and self.tray.alive:
             self.tray.notify(NAME, text, warning=True)
+        elif LINUX:
+            linux_app.tell(text)
         else:
             win32api.MessageBox(0, text, NAME, win32con.MB_OK | win32con.MB_ICONWARNING)
 
@@ -860,6 +991,8 @@ class Core:
             self.start_mini()
             self.start_overlay()
             self._sync_mini()
+            if self.shortcut is not None:  # which hotkeys are on, for the screens that name them; the desktop may take its time
+                threading.Thread(target=self._shortcut_view, args=(values,), daemon=True, name="hotkeys").start()
         if self.first_ui is not None:  # before the link answers, so its "hello" isn't taken for an earlier window's
             self.ui, self.first_ui, self.ui_started = self.first_ui, None, time.time()
             self._window_state(True)
@@ -869,6 +1002,7 @@ class Core:
             if show or not (self.tray and self.tray.alive):
                 self.open_window()
         while True:
+            self.beat()
             try:
                 action = self.actions.get(timeout=0.5)
             except queue.Empty:
@@ -877,6 +1011,10 @@ class Core:
                 kind = action[0]
                 if kind == "quit":
                     break
+                if kind == "token":
+                    with self.lock:
+                        self.token = str(action[1])[:400]
+                    continue
                 if kind == "open":
                     self.open_window(action[1] if len(action) > 1 else None)
                 elif kind == "close":
@@ -902,7 +1040,7 @@ class Core:
                     self._sync_mini()
                 except Exception:
                     pass  # the panel and tray numbers are never worth stopping Vantage for
-            if not self._check_ui():
+            if not self._check_ui() or not self._no_way_back():
                 break
         self.close()
 

@@ -73,6 +73,7 @@
 }
 /* end of themes.py */
 html { color-scheme: var(--scheme); }
+[data-missing] { display: none !important; }  /* not on this system yet (app.js, useSystem) */
 html.wait .app { visibility: hidden; }  /* until app.js has put the theme on: no flash of another one */
 
 * { box-sizing: border-box; }
@@ -235,6 +236,8 @@ canvas.graph.short { height: 150px; }
 .sub .warm, .meta .warm { color: var(--warn); }
 .row .v small { color: var(--mute); font-weight: 500; margin-left: 6px; }
 i.key { display: inline-block; width: 10px; height: 3px; border-radius: min(2px, var(--bar-r)); margin-right: 8px; vertical-align: middle; }
+.hkline { display: flex; align-items: center; gap: 12px; }
+button.toggle:disabled { opacity: .45; cursor: default; }
 .drive { padding: 10px 0; border-bottom: var(--border-w) solid var(--line); }
 .drive:last-child { border-bottom: 0; }
 .drive .top { display: flex; justify-content: space-between; gap: 10px; }
@@ -269,7 +272,7 @@ td { padding: 10px 8px 10px 0; border-bottom: var(--border-w) solid var(--line);
 .btn[disabled] { opacity: 0.4; pointer-events: none; }
 .btn:focus-visible { outline: 2px solid var(--c1); outline-offset: 2px; }
 .field { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 0; border-bottom: var(--border-w) solid var(--line); }
-.field:last-child { border-bottom: 0; }
+.field:last-child, .field:not(:has(~ :not([data-missing]))) { border-bottom: 0; }
 .field .k { color: var(--text); }
 .field .k small { display: block; color: var(--mute); font-size: 12px; }
 .field input[type=text] { width: 120px; background: var(--page); border: var(--border-w) solid var(--line); border-radius: calc(var(--radius-sm) * 0.8); color: var(--dim);
@@ -482,8 +485,26 @@ table.games tr.never td:not(.act) { opacity: 0.5; }
 /* ---------------- what this computer doesn't have */
 .card[hidden], .grid > [hidden], .seg button[hidden], .chips button[hidden], .field[hidden], .legend > [hidden], .drive[hidden], .trayicon[hidden] { display: none; }
 .g1 { grid-template-columns: minmax(0, 1fr); }
-#ov-fans:not([hidden]) + #ov-battery { margin-top: 14px; }
+#ov-fans:not([hidden]) ~ #ov-battery { margin-top: 14px; }
 #hw-cards-list .gpu + .gpu { margin-top: 14px; padding-top: 14px; border-top: var(--border-w) solid var(--line); }
 #hw-cards-list .name { font: 650 17px/1.25 var(--font-head); margin-bottom: 6px; }
 /* GPU 2's line is dashed: many themes have only two different graph colours */
 .legend i.dash { -webkit-mask: linear-gradient(90deg, currentColor 4px, transparent 4px 6px, currentColor 6px); mask: linear-gradient(90deg, currentColor 4px, transparent 4px 6px, currentColor 6px); }
+
+/* Linux: WebKitGTK draws a select as a grey GTK button unless told not to; this is the theme's own, with an arrow */
+.linux .g21 > .card:has(> #graph-temps), .linux .card:has(> #graph-net) { display: flex; flex-direction: column; }
+.linux #graph-temps { flex: 1 0 220px; min-height: 0; }  /* fills its card when the one beside it is taller */
+.linux #graph-net { flex: 1 0 150px; min-height: 0; }
+.linux .legend { flex-wrap: wrap; row-gap: 4px; }
+.linux .legend > span { white-space: nowrap; }
+.linux .wide { grid-column: 1 / -1; }  /* the last card of an odd number: no hole beside it */
+.linux #gm-hud .field { border-bottom: 0; }
+.linux .copyline { display: flex; gap: 8px; align-items: center; margin-top: 10px; }  /* a command or launch option to copy */
+.linux .copyline input { flex: 1; min-width: 0; background: var(--page); border: var(--border-w) solid var(--line); border-radius: calc(var(--radius-sm) * 0.8); color: var(--text);
+  padding: 8px 10px; font: inherit; }
+.linux .copyline input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.linux select {
+  appearance: none; padding-right: 30px; background-color: var(--page); background-repeat: no-repeat;
+  background-image: linear-gradient(45deg, transparent 50%, var(--dim) 50%), linear-gradient(-45deg, transparent 50%, var(--dim) 50%);
+  background-size: 5px 5px; background-position: right 16px center, right 11px center;
+}

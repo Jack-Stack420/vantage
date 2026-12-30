@@ -23,6 +23,26 @@ const sections = () => Array.from(document.querySelectorAll("section[data-screen
 let current = null;
 let api = null;
 
+/* ---------------- what this system has. On Linux some parts aren't built yet (vantage/linux: MISSING): everything marked
+   data-needs="<part>" is taken off the page, data-only="linux" is put on it, data-linux holds the words used there. On
+   Windows nothing is missing and nothing here changes the page. */
+const SYS = { linux: false, missing: new Set() };
+function useSystem(info) {
+  SYS.linux = !!info.linux;
+  SYS.missing = new Set(info.missing || []);
+  if (!SYS.linux) return;
+  document.documentElement.classList.add("linux");
+  document.querySelectorAll("[data-needs]").forEach((el) => {
+    if (!SYS.missing.has(el.dataset.needs)) return;
+    el.dataset.missing = "";
+    if (el.dataset.screen) document.querySelector(`.nav button[data-screen="${el.dataset.screen}"]`).dataset.missing = "";
+  });
+  document.querySelectorAll('[data-only="linux"]').forEach((el) => { el.hidden = false; });
+  document.querySelectorAll("[data-linux]").forEach((el) => { el.textContent = el.dataset.linux; });
+  $("gm-exe").placeholder = "program name";
+  $("gm-pick").removeAttribute("accept");
+}
+
 /* ---------------- navigation */
 function buildNav() {
   for (const sec of sections()) {
@@ -38,7 +58,7 @@ function buildNav() {
 function show(id, remember, keepBack) {
   if (!keepBack) BACK.list = [];  // the sidebar or the tray: a fresh start
   closeSession();
-  const target = sections().find((s) => s.dataset.screen === id) || sections()[0];
+  const target = sections().find((s) => s.dataset.screen === id && !("missing" in s.dataset)) || sections()[0];
   current = target.dataset.screen;
   for (const s of sections()) s.classList.toggle("shown", s === target);
   document.querySelectorAll(".nav button").forEach((b) => b.classList.toggle("active", b.dataset.screen === current));
@@ -153,10 +173,10 @@ function renderGpuCard(card, more) {
   const g = card.latest, d = card.detail || {}, id = (name) => document.getElementById(`gpu-${name}${more}`);
   const nvidia = !d.maker || d.maker === "NVIDIA";  // another maker's card may never have a reading: then its place shows another one
   put(id("load"), g ? fx(g.util) : "—");
-  put(id("temp"), !g ? "GPU not read" : num(g.temp) || nvidia ? tempTxt(g.temp) : num(g.gfx) ? `${fx(g.gfx)} MHz` : "No temperature reading");
+  put(id("temp"), !g ? (SYS.linux && card.error) || "GPU not read" : num(g.temp) || nvidia ? tempTxt(g.temp) : num(g.gfx) ? `${fx(g.gfx)} MHz` : "No temperature reading");
   put(id("temp"), g ? heat(g.temp, 80, 87) : "", "className");
   put(id("temp"), g ? "" : (card.error || ""), "title");
-  put(id("power"), g && num(g.power) ? `${fx(g.power, g.power < 10 && !nvidia ? 1 : 0)} W${num(g.limit) ? ` of ${fx(g.limit)}` : ""}` : nvidia ? "— W" : "");
+  put(id("power"), g && num(g.power) ? `${fx(g.power, g.power < 10 && !nvidia ? 1 : 0)} W${num(g.limit) ? ` of ${fx(g.limit)}` : ""}` : nvidia && (g || !SYS.linux) ? "— W" : "");
   if (more || !nvidia || gpusOf(LIVE.snap).length > 1) put(document.getElementById(`gpu-card${more}`), `${d.name || "GPU"}: open its sensors`, "title");
 }
 
@@ -165,7 +185,10 @@ function hideMissing(snap) {
   const all = snap.gpu.all;
   if (!all) return;
   const has = { gpu: all.length > 0, nvidia: all.some((c) => (c.detail || {}).maker === "NVIDIA") };
-  document.querySelectorAll("[data-needs]").forEach((el) => { if (el.hidden === has[el.dataset.needs]) el.hidden = !has[el.dataset.needs]; });
+  document.querySelectorAll("[data-needs]").forEach((el) => {
+    const there = has[el.dataset.needs];  // undefined: a part of Vantage, not of the computer (useSystem)
+    if (there !== undefined && el.hidden === there) el.hidden = !there;
+  });
 }
 
 function setupCards() {
@@ -201,6 +224,7 @@ function segment(id, onChange) {
 const OV = { corner: "top-right", size: "m", bg: "see", items: new Set(["fps", "low", "cpu", "gpu"]), view: null, pending: 0 };
 const OV_ITEMS = ["fps", "low", "cpu", "gpu", "load", "vram", "clock"];
 const OV_LABELS = { fps: "FPS", low: "1% LOW", cpu: "CPU", gpu: "GPU", load: "GPU", vram: "VRAM", clock: "" };
+const HK_LINUX = { ok: "Shows or hides it in every program", off: "Switch it on in Settings > Hotkeys" };
 const OV_POS = { "top-left": "tl", "top-right": "tr", "bottom-left": "bl", "bottom-right": "br" };
 
 function drawOverlay() {
@@ -280,19 +304,20 @@ function renderOverlay() {
     b.classList.toggle("on", !!on); b.setAttribute("aria-checked", String(!!on));
     b.disabled = !enabled;
   };
-  sw("ov-show", v.shown, v.alive);
+  sw("ov-show", v.shown, v.alive && !v.problem);
   sw("ov-auto", v.auto, v.alive || v.selftest);
   put($("ov-tag"), v.selftest ? "self-test numbers" : v.shown ? "live · showing now" : "live");
   const state = $("ov-state");
   put(state, v.selftest ? "pill" : "pill quiet", "className");
   putHtml(state, v.selftest ? '<span class="dot warn"></span>Self-test: nothing is saved'
     : !v.alive ? '<span class="dot bad"></span>The overlay could not start'
+    : v.problem ? '<span class="dot bad"></span>Not available now'
     : v.shown ? '<span class="dot ok"></span>Overlay showing' : '<span class="dot off"></span>Overlay hidden');
-  put($("ov-note"), v.alive || v.selftest
+  put($("ov-note"), v.problem ? v.problem : v.alive || v.selftest
     ? (v.playing ? "A game is on. It stays as you set it until the game ends." : "Over any window, until you switch it off, press the hotkey or a game ends.")
-    : "The overlay could not start; see data\\logs.");
+    : SYS.linux ? "The overlay could not start: there is no desktop to show it on." : "The overlay could not start; see data\\logs.");
   put($("ov-hk"), v.hotkey || "Off");
-  const hkNote = { ok: "Shows or hides it anywhere, also in games", off: "No hotkey: set one in Settings > Hotkeys",
+  const hkNote = SYS.linux ? HK_LINUX : { ok: "Shows or hides it anywhere, also in games", off: "No hotkey: set one in Settings > Hotkeys",
     "in use": "Used by another program: pick another in Settings > Hotkeys", "no tray": v.selftest ? "Not registered in the self-test" : "Needs the tray icon" };
   put($("ov-hk-note"), hkNote[v.hotkey_state] || "Change it in Settings > Hotkeys");
 }
@@ -338,20 +363,23 @@ function renderMini() {
     b.disabled = !enabled;
   };
   sw("mini-show", v.shown, v.panel || v.selftest);
-  sw("mini-through", v.through, v.panel || v.selftest);
+  const plain = v.backend === "wayland";  // Linux without XWayland: an ordinary window
+  sw("mini-through", v.through && !plain, (v.panel || v.selftest) && !plain);
   sw("mini-tray", v.tray_temps, v.has_tray || v.selftest);
   document.querySelectorAll("#mini-opacity button").forEach((b) => b.classList.toggle("on", Number(b.dataset.v) === v.opacity));
   put(document.getElementById("mini-tag"), v.selftest ? "self-test numbers" : v.shown ? "live · showing now" : "live · hidden");
   const state = document.getElementById("mini-state");
   put(state, v.selftest ? "pill" : "pill quiet", "className");
   putHtml(state, v.selftest ? '<span class="dot warn"></span>Self-test: nothing is saved'
-    : !v.panel ? '<span class="dot bad"></span>The panel could not start'
+    : !v.panel || (v.problem && v.shown) ? '<span class="dot bad"></span>The panel could not start'
     : v.shown ? '<span class="dot ok"></span>Panel showing' : '<span class="dot off"></span>Panel hidden');
-  put(document.getElementById("mini-note"), v.panel || v.selftest
+  if (SYS.linux) put($("mini-note"), v.problem || (plain ? "This desktop has no XWayland, so the panel is an ordinary window. To keep it on top: right-click its title bar, Always on Top."
+    : "Always on top, never takes the focus. Drag it anywhere; it comes back to the same place."));
+  else put(document.getElementById("mini-note"), v.panel || v.selftest
     ? "Always on top, never takes the focus from a game. Drag it anywhere; right-click it for more."
     : "The mini panel could not start; see data\\logs.");
   put(document.getElementById("mini-hk"), v.hotkey || "Off");
-  const hkNote = { ok: "Works anywhere, also in games", off: "No hotkey: set one in Settings > Hotkeys",
+  const hkNote = SYS.linux ? HK_LINUX : { ok: "Works anywhere, also in games", off: "No hotkey: set one in Settings > Hotkeys",
     "in use": "Used by another program: pick another in Settings > Hotkeys", "no tray": v.selftest ? "Not registered in the self-test" : "Needs the tray icon" };
   put(document.getElementById("mini-hk-note"), hkNote[v.hotkey_state] || "Change it in Settings > Hotkeys");
   for (const part of ["cpu", "gpu"]) {
@@ -443,7 +471,15 @@ function drawLive(c) {
   if (kind === "session") return drawSession(c);
   if (kind === "frametime") return drawFrameTimes(c);
   if (kind === "history") return drawHistoryTemps(c);
+  if (kind === "usage") return drawUsage(c);
   if (kind === "playtime") return drawPlaytime(c);
+  if (kind === "disk") {
+    const [read, write] = ["disk.read", "disk.write"].map((key) => { const x = window_(key, WINDOW); return x && Object.assign(x, { values: x.values.map((v) => (num(v) ? v / 1e6 : null)) }); });
+    if (!read || (!read.any && !write.any)) return Graph.empty(c, "Waiting for the drives");
+    const peak = Math.max(...read.values.filter(num), ...write.values.filter(num));
+    return Graph.lines(c, [{ values: read.values }, { values: write.values, color: "c2", fill: false }],
+      { min: 0, max: NICE.find((n) => n >= peak) || Math.ceil(peak / 1000) * 1000, xs: read.xs, thin: true, axis: (v) => (Number.isInteger(v) ? String(v) : v.toFixed(1)) });
+  }
   if (kind === "net") {
     const down = window_("net.down", WINDOW), up = window_("net.up", WINDOW);
     if (!down || (!down.any && !up.any)) return Graph.empty(c, "Waiting for the network");
@@ -456,7 +492,7 @@ function drawLive(c) {
 }
 
 const SENSOR_TEXT = { on: ["ok", "on"], starting: ["warn", "starting"], missing: ["off", "not set up"],
-  off: ["off", "off"], error: ["bad", "error"] };
+  off: ["off", "off"], error: ["bad", "error"], none: ["off", "none found"] };
 function renderSensorsChip(sensors) {
   const chip = $("chip-sensors");
   const [dot, text] = sensors ? (SENSOR_TEXT[sensors.state] || ["off", sensors.state]) : ["off", "—"];
@@ -468,9 +504,13 @@ function renderSensorsChip(sensors) {
 /* FPS (step 7): the game watcher's view, carried in every snapshot as snap.game */
 const FPS_TEXT = { on: ["ok", "on"], waiting: ["warn", "starting"], missing: ["off", "not set up"],
   off: ["off", "off until a game"], error: ["bad", "error"] };
+/* Linux: FPS comes from MangoHud, only if the user switched it on (game.hud) and started the game with the launch option */
+const FPS_LINUX = { off: (g) => ["off", g.hud ? "off until a game" : "off"], missing: (g) => ["off", g.play ? "not for this game" : "no MangoHud"] };
+const noFrames = (game) => (!SYS.linux || !game.play.quiet ? "waiting for frames" : game.state === "off" ? "FPS is off" : "no FPS");
+const notReady = () => (SYS.linux ? "MangoHud isn't installed" : "FPS reader not set up");
 function renderFpsChip(game) {
   const chip = $("chip-fps");
-  const [dot, text] = game ? (FPS_TEXT[game.state] || ["off", game.state]) : ["off", "—"];
+  const [dot, text] = game ? (SYS.linux && FPS_LINUX[game.state] ? FPS_LINUX[game.state](game) : FPS_TEXT[game.state] || ["off", game.state]) : ["off", "—"];
   put(chip.querySelector(".dot"), `dot ${dot}`, "className");
   put(chip.lastElementChild, `FPS: ${text}`);
   put(chip, (game && game.detail) || (game && game.play ? `Playing ${game.play.title}` : ""), "title");
@@ -486,8 +526,8 @@ function renderFps(game) {
   const play = game && game.play, now = play && play.now;
   put($("fps-now"), now && num(now.fps) ? fx(now.fps) : "—");
   put($("fps-low"), `1% low ${play && num(play.low1) ? fx(play.low1) : "—"}`);
-  put($("fps-game"), !play ? (game && game.state === "missing" ? "FPS reader not set up" : "No game running")
-    : now ? `${play.title} · ${playedFor(play.seconds)}` : `${play.title} · waiting for frames`);
+  put($("fps-game"), !play ? (game && game.state === "missing" ? notReady() : "No game running")
+    : now ? `${play.title} · ${playedFor(play.seconds)}` : `${play.title} · ${noFrames(game)}`);
   put($("fps-game"), play ? `${play.title} (${play.exe})` : ((game && game.detail) || ""), "title");
 }
 
@@ -532,7 +572,7 @@ function renderOverview() {
   $("leg-gpu").parentElement.hidden = !!snap.gpu.all && !seen("gpu.temp");
   $("leg-gpu2").hidden = !seen("gpu2.temp");
   put($("leg-gpu2").lastElementChild, num(t2) ? tempTxt(t2) : "—");
-  put($("temps-tag"), r ? "last 10 minutes" : `last 10 minutes · CPU needs the sensor reader (${sensorWhy.toLowerCase()})`);
+  put($("temps-tag"), r || snap.sensors.state === "none" ? "last 10 minutes" : `last 10 minutes · CPU needs the sensor reader (${sensorWhy.toLowerCase()})`);
 
   // Fans
   const fans = [];
@@ -545,12 +585,23 @@ function renderOverview() {
     fans.push([`GPU ${k + 2} fan${all.length > 1 ? ` ${i + 1}` : ""}`, num(rpm) ? `${fx(rpm)} rpm` : `${fx(pct)} %`])));
   let stopped = 0;
   for (const [name, rpm] of (r && r.fans) || []) {
-    if (num(rpm) && rpm > 0) fans.push([esc(name), `${fx(rpm)} rpm`]); else stopped += 1;
+    if (num(rpm) && rpm > 0) fans.push([esc(name), `${fx(rpm)} rpm`]);
+    else if (r.sure_fans && r.sure_fans.includes(name)) fans.push([esc(name), "Stopped<small>0 rpm</small>"]);  // Linux: known to be there
+    else stopped += 1;
   }
   putHtml($("fans"), fans.length ? fans.map(([k, v]) => `<div class="row"><span class="k">${k}</span><span class="v">${v}</span></div>`).join("")
     : '<div class="row"><span class="k">No fan readings</span><span class="v">—</span></div>');
-  put($("fans-note"), !r ? `Board fans need the sensor reader (${sensorWhy.toLowerCase()}).`
+  put($("fans-note"), snap.sensors.state === "none" ? "No driver on this computer reports a fan."
+    : SYS.linux && r ? (stopped ? `${stopped} more at 0 rpm not shown: not fitted, or stopped since Vantage started.` : r.fans.length ? "" : "No driver on this computer reports a fan.")
+    : !r ? `Board fans need the sensor reader (${sensorWhy.toLowerCase()}).`
     : stopped ? `${stopped} fan header${stopped > 1 ? "s" : ""} at 0 rpm not shown (nothing plugged in, or the fan is stopped).` : "");
+
+  if (SYS.linux) {  // under the fans: what else has a temperature (the drives have theirs in their own card)
+    const more = r ? [["Hottest CPU core", r.cpu.hottest, 80, 90], ...(r.dimms || []).map(([slot, t]) => [`Memory stick ${slot}`, t]),
+      ...(r.temps || []).filter(([name]) => !/CPU/.test(name)).sort((a, b) => /^(Wi-Fi|Network)/.test(b[0]) - /^(Wi-Fi|Network)/.test(a[0]))].filter((x) => num(x[1])).slice(0, 5) : [];
+    $("ov-more").hidden = !more.length;
+    putHtml($("ov-temps"), more.map(([k, t, warm, hot]) => `<div class="row"><span class="k">${esc(k)}</span><span class="v ${warm ? heat(t, warm, hot) : ""}">${tempTxt(t)}</span></div>`).join(""));
+  }
 
   // Battery, and no empty card: fans hide where the sensor reader runs and finds none
   const b = w && w.battery;
@@ -561,7 +612,7 @@ function renderOverview() {
     if (num(b.seconds)) rows.push(["Time left", hoursText(b.seconds)]);
     putHtml($("battery"), rows.map(([k, v]) => `<div class="row"><span class="k">${k}</span><span class="v">${v}</span></div>`).join(""));
   }
-  $("ov-fans").hidden = !!r && !fans.length && !stopped;
+  $("ov-fans").hidden = !!r && !fans.length && !stopped && !SYS.linux;  // Linux: the card says why there are none
   $("ov-side").hidden = $("ov-fans").hidden && !b;
   put($("ov-middle"), `grid ${$("ov-side").hidden ? "g1" : "g21"}`, "className");
   const pc = w && w.machine;
@@ -576,7 +627,8 @@ function renderOverview() {
       const info = r && r.drives ? r.drives[n] : null;
       const s = a.space || { text: "", note: "", percent: null };  // in words, from the core (drives.space); no bar without a number
       const temp = info && num(info.temp) ? `<span class="${heat(info.temp, 50, 60)}">${tempTxt(info.temp)}</span> · ` : "";
-      return `<div class="drive"${a.raw ? ` title="${esc(`Reported as: ${a.raw}`)}"` : ""}><div class="top"><b>${esc(a.head)}${a.detail ? `<small>${esc(a.detail)}</small>` : ""}</b>
+      const tip = [a.raw && `Reported as: ${a.raw}`, SYS.linux && !snap.demo && d.letters.length ? `Used at: ${d.letters.join(" ")}` : ""].filter(Boolean).join("\n");
+      return `<div class="drive"${tip ? ` title="${esc(tip)}"` : ""}><div class="top"><b>${esc(a.head)}${a.detail ? `<small>${esc(a.detail)}</small>` : ""}</b>
         <span>${esc(s.text)}</span></div>
         ${num(s.percent) ? `<div class="bar"><b style="width:${s.percent.toFixed(1)}%"></b></div>` : ""}${s.note ? `<div class="meta"><span>${esc(s.note)}</span></div>` : ""}
         <div class="meta"><span>${temp}${fx(d.busy)} % busy</span><span>read ${mbs(d.read)} MB/s · write ${mbs(d.write)} MB/s</span></div></div>`;
@@ -610,7 +662,7 @@ const FT_SECS = 120;  // the frame-time graph's window
 async function refreshGames() {
   let v = null;
   try { v = await api.games(); } catch (e) { /* closing */ }
-  if (v) { GM.view = v; GM.due = Date.now() + 10000; renderGamesTables(); }
+  if (v) { GM.view = v; GM.due = Date.now() + 10000; renderGamesTables(); renderHud(); }
 }
 
 async function gamingTick() {
@@ -639,8 +691,9 @@ function renderGaming() {
   const [cls, dot, text] = !snap ? ["pill quiet", "off", "Waiting for readings"]
     : snap.demo ? ["pill", "ok", "Self-test numbers"]
     : play && now ? ["pill live", "ok", "Playing"]
+    : play && play.quiet ? ["pill live", "ok", "Playing"]  // Linux: a play without FPS
     : play ? ["pill quiet", "warn", "Waiting for frames"]
-    : game && game.state === "missing" ? ["pill quiet", "off", "FPS reader not set up"]
+    : game && game.state === "missing" ? ["pill quiet", "off", notReady()]
     : game && game.state === "error" ? ["pill quiet", "bad", "FPS reader error"] : ["pill quiet", "off", "No game running"];
   put(pill, cls, "className");
   putHtml(pill, `<span class="dot ${dot}"></span>${text}`);
@@ -654,8 +707,8 @@ function renderGaming() {
   put($("gm-game"), play ? play.title : "None");
   put($("gm-game"), play ? `${play.title} (${play.exe})` : "", "title");
   const sub = $("gm-game-sub");
-  put(sub, play ? (now ? `${playedFor(play.seconds)}${now.mode ? ` · ${shortMode(now.mode)}` : ""}` : `${playedFor(play.seconds)} · waiting for frames`)
-    : game && game.state === "missing" ? "FPS reader not set up" : game && game.state === "error" ? "FPS reader error" : "Waiting for a game");
+  put(sub, play ? (now ? `${playedFor(play.seconds)}${now.mode ? ` · ${shortMode(now.mode)}` : ""}` : `${playedFor(play.seconds)} · ${noFrames(game)}`)
+    : game && game.state === "missing" ? notReady() : game && game.state === "error" ? "FPS reader error" : "Waiting for a game");
   put(sub, play ? ((now && now.mode) || "") : ((game && game.detail) || ""), "title");
   if (current === "gaming") drawGraphs(document.querySelector('section[data-screen="gaming"]'));
 }
@@ -666,7 +719,7 @@ function drawFrameTimes(c) {
   put($("gm-leg-avg"), num(last(avg)) ? `${last(avg).toFixed(1)} ms` : "—");
   put($("gm-leg-p99"), num(last(p99)) ? `${last(p99).toFixed(1)} ms` : "—");
   const play = LIVE.snap && LIVE.snap.game && LIVE.snap.game.play;
-  if (!avg || (!avg.any && !(p99 && p99.any))) return Graph.empty(c, play ? "Waiting for frames" : "No game running");
+  if (!avg || (!avg.any && !(p99 && p99.any))) return Graph.empty(c, !play ? "No game running" : play.quiet ? "No FPS for this game (see below)" : "Waiting for frames");
   const peak = Math.max(...avg.values.filter(num), ...((p99 && p99.values) || []).filter(num));
   const top = Math.max(20, Math.ceil(peak * 1.15 / 5) * 5);
   return Graph.lines(c, [{ values: avg.values }, { values: p99 ? p99.values : [], color: "c2", fill: false }],
@@ -729,7 +782,7 @@ async function setGameList(exe, kind) {
 function setupGaming() {
   const add = (kind) => () => {
     const name = $("gm-exe").value.trim();
-    if (!name) { toast("Type a program's file name, such as game.exe, or press Browse"); $("gm-exe").focus(); return; }
+    if (!name) { toast(SYS.linux ? "Type a program's file name, or press Browse" : "Type a program's file name, such as game.exe, or press Browse"); $("gm-exe").focus(); return; }
     setGameList(name, kind);
   };
   $("gm-add-always").addEventListener("click", add("always"));
@@ -747,6 +800,29 @@ function setupGaming() {
     if (el && holder) setGameList(holder.dataset.exe, el.dataset.kind);
   };
   for (const id of ["gm-lib", "gm-always", "gm-never"]) $(id).addEventListener("click", onClick);
+  $("gm-hud-on").addEventListener("click", async () => {
+    const hud = GM.view && GM.view.mangohud;
+    if (hud && await saveSetting("mangohud", !hud.on)) await refreshGames();
+  });
+  document.querySelectorAll("[data-copy]").forEach((b) => b.addEventListener("click", () => {
+    const box = $(b.dataset.copy);
+    box.focus(); box.select();
+    toast(document.execCommand("copy") ? "Copied" : "Press Ctrl+C to copy it");
+  }));
+}
+
+/* Linux: the MangoHud switch, how to get it, and the launch option */
+function renderHud() {
+  const hud = SYS.linux && GM.view && GM.view.mangohud;
+  if (!hud) return;
+  $("gm-hud-on").classList.toggle("on", hud.on);
+  $("gm-hud-on").setAttribute("aria-checked", String(hud.on));
+  $("gm-hud-get").hidden = !hud.problem;
+  put($("gm-hud-why"), hud.installed ? hud.problem : `MangoHud isn't installed, and Vantage doesn't install it for you. ${hud.install ? "To get it, run this in a terminal:" : "Look for the package mangohud in your system's software."}`);
+  $("gm-hud-getline").hidden = hud.installed || !hud.install;
+  if ($("gm-hud-cmd").value !== hud.install) $("gm-hud-cmd").value = hud.install;
+  $("gm-hud-how").hidden = !hud.on;
+  if ($("gm-hud-option").value !== hud.option) $("gm-hud-option").value = hud.option;
 }
 
 /* ---------------- one past session (api.session: its row and its minutes from history.db), shown in place of the
@@ -834,9 +910,57 @@ const HI_AXIS = { "24h": ["-24 h", "-12 h", "now"], "7d": ["-7 d", "-3.5 d", "no
 const HI_GAMES = 6;  // games listed under the bars; the rest are added up in one line
 
 async function refreshHistory(rng = HI.range) {
+  if (SYS.linux) await refreshUsage(rng);
   let v = null;
   try { v = await api.history(rng); } catch (e) { /* closing */ }
   if (v) { HI.views[v.range] = v; if (v.range === HI.range) { HI.due = Date.now() + 60000; renderHistory(); } }
+}
+
+/* CPU, graphics, memory, drives and network over the same ranges (api.usage): what History shows on Linux. */
+const US = { views: {} };
+async function refreshUsage(rng) {
+  let v = null;
+  try { v = await api.usage(rng); } catch (e) { /* closing */ }
+  if (v) { US.views[v.range] = v; renderUsage(); }
+}
+
+function renderUsage() {
+  const v = US.views[HI.range], name = HI_NAMES[HI.range];
+  document.querySelectorAll(".us-tag").forEach((el) => put(el, `${name}${v && v.selftest ? " · self-test" : ""}`));
+  const top = (line, text) => { const h = v && v.highest[line]; return h ? `${text(h[0])} · ${dayTime(h[1])}` : "—"; };
+  put($("us-cpu"), top("cpu", (x) => `${fx(x)} %`));
+  put($("us-gpu"), top("gpu", (x) => `${fx(x)} %`));
+  put($("us-gpu2"), top("gpu2", (x) => `${fx(x)} %`));
+  $("us-leg-gpu2").hidden = !(v && v.highest.gpu2);
+  put($("us-vram"), top("vram", (x) => `${fx(x / GB, 1)} GB`));
+  const main = LIVE.snap && LIVE.snap.gpu.latest;  // no card for what neither the history nor the graphics card has
+  $("us-card-gpu").hidden = !!v && !v.highest.gpu && !v.highest.gpu2 && !(main && num(main.util));
+  $("us-card-vram").hidden = !!v && !v.highest.vram && !(main && num(main.vram_used));
+  const cards = Array.from($("us-cards").children).filter((el) => !el.hidden);
+  cards.forEach((el, i) => el.classList.toggle("wide", cards.length % 2 === 1 && i === cards.length - 1));
+  put($("us-ram"), top("ram", (x) => `${fx(x / GB, 1)} GB`));
+  for (const line of ["read", "write"]) put($(`us-${line}`), top(line, (x) => `${mbs(x)} MB/s`));
+  for (const line of ["down", "up"]) put($(`us-${line}`), top(line, (x) => `${rate(netRate(x))} ${netUnit()}`));
+  const drives = ((LIVE.snap && LIVE.snap.drives) || []).map((d) => d.name).filter(Boolean);
+  putHtml($("us-drives"), (drives.length > 1 ? ["All drives added up:", ...drives] : drives).map(esc).join("<br>"));
+  put($("us-note"), !v ? "Loading" : v.error ? `Couldn't read the history: ${v.error}`
+    : v.lines.cpu.some(num) ? "The lines are averages, Highest is the highest single second (for drives: of any one drive). Gaps are times Vantage wasn't running."
+    : "Nothing recorded in this range yet: a reading is kept each minute while Vantage runs.");
+}
+
+const US_LINES = { cpu: [["cpu", "accent"]], gpu: [["gpu", "c2"], ["gpu2", "c3"], ["gpu3", "c1"], ["gpu4", "accent"]], vram: [["vram", "c2"]], ram: [["ram", "accent"]], drives: [["read", "accent"], ["write", "c2"]], net: [["down", "c2"], ["up", "c3"]] };
+function drawUsage(c) {
+  const v = US.views[HI.range], key = c.dataset.key;
+  if (!v) return Graph.empty(c, "Loading");
+  const conv = { cpu: (x) => x, gpu: (x) => x, vram: (x) => x / GB, ram: (x) => x / GB, drives: (x) => x / 1e6, net: netRate }[key];
+  const series = US_LINES[key].map(([line, color], i) => ({ values: v.lines[line].map((x) => (num(x) ? conv(x) : null)), color, fill: i === 0 }));
+  const all = series.flatMap((s) => s.values).filter(num);
+  if (!all.length) return Graph.empty(c, "Nothing recorded yet");
+  const total = LIVE.snap && LIVE.snap.windows.latest && LIVE.snap.windows.latest.memory.total, peak = Math.max(...all);
+  const vram = LIVE.snap && LIVE.snap.gpu.detail && LIVE.snap.gpu.detail.vram;
+  const max = key === "cpu" || key === "gpu" ? 100 : key === "vram" && vram ? Math.max(vram / GB, peak) : key === "ram" && total ? total / GB : NICE.find((n) => n >= peak) || Math.ceil(peak / 1000) * 1000;
+  return Graph.lines(c, series, { min: 0, max, thin: true, xs: v.t.map((t) => Math.min(1, Math.max(0, (t - v.since) / (v.until - v.since)))),
+    labels: HI_AXIS[v.range], axis: (x) => (Number.isInteger(x) ? String(x) : x.toFixed(1)) });
 }
 
 function hoursText(seconds) {
@@ -846,6 +970,7 @@ function hoursText(seconds) {
 const barText = (h) => { const m = Math.round(h * 60); return m <= 0 ? "" : m < 60 ? `${m}m` : `${Math.floor(m / 60)}h${m % 60 ? String(m % 60).padStart(2, "0") : ""}`; };
 
 function renderHistory() {
+  if (SYS.linux) renderUsage();
   const v = HI.views[HI.range];
   const name = HI_NAMES[HI.range];
   $("hist-tag").textContent = `${name} · highest${v && v.selftest ? " · self-test" : ""}`;
@@ -1032,6 +1157,9 @@ function putTable(body, table) {
   }));
 }
 
+/* The board (or the laptop) and, on Windows, the chip its sensors are on: Linux only has the names of its drivers for those. */
+const boardName = (r) => [r.board, SYS.linux && r.board ? "" : r.chip].filter(Boolean).join(" · ");
+
 function renderHardware() {
   const v = HW.view;
   const pill = $("hw-live");
@@ -1054,7 +1182,7 @@ function renderHardware() {
     if (r.group !== group) {
       group = r.group;
       const card = (v.cards || []).find((c) => c.group === group), pc = LIVE.snap && LIVE.snap.windows.latest && LIVE.snap.windows.latest.machine;
-      const sub = card ? card.title : group === "CPU" && pc && pc.cpu ? pc.cpu : group === "Board" && LIVE.snap && LIVE.snap.sensors.reading ? LIVE.snap.sensors.reading.chip : "";
+      const sub = card ? card.title : group === "CPU" && pc && pc.cpu ? pc.cpu : group === "Board" && LIVE.snap && LIVE.snap.sensors.reading ? boardName(LIVE.snap.sensors.reading) : "";
       table.push([`<tr class="group${group === HW.mark ? " mark" : ""}" data-head="${esc(group)}"><td colspan="4">${esc(group)}${sub ? `<small>${esc(sub)}</small>` : ""}</td></tr>`, []]);
     }
     if (r.drive && r.id.split(".")[0] !== drive) {  // a drive's name once, above its rows
@@ -1071,14 +1199,15 @@ function renderHardware() {
   if (!table.length) table.push([`<tr><td colspan="4" class="empty">${v.rows.length ? "No sensors in this group" : "Waiting for readings"}</td></tr>`, []]);
   putTable($("hw-rows"), table);
   const hasSensors = v.rows.some((r) => r.group === "Board" && !r.id.startsWith("Board/b."));
-  put($("hw-note"), v.sensors.state !== "on" && !hasSensors
+  put($("hw-note"), v.sensors.state === "none" ? v.sensors.detail
+    : v.sensors.state !== "on" && !hasSensors
     ? `CPU temperatures, board, memory sticks and drive temperatures need Vantage's sensor reader (sensors: ${sensorWhy}).`
-    : `${v.rows.length} sensors. A dash under Now means that sensor wasn't read this second; its min / max stay.`);
+    : `${v.rows.length} sensors. A dash under Now means that sensor wasn't read this second; its min / max stay.${(v.sensors.notes || []).map((x) => ` ${x}`).join("")}`);
 
   // Each graphics card, where the card below doesn't already tell it all; why it slows down: only NVIDIA's driver tells
-  const cards = v.cards || [];
-  $("hw-why").hidden = !v.why;
-  $("hw-cards").hidden = !cards.length || (v.why && cards.length === 1);
+  const cards = v.cards || [], why = v.why && !(SYS.linux && !v.gpu_seconds);  // Linux: a card that sleeps says so in its own card
+  $("hw-why").hidden = !why;
+  $("hw-cards").hidden = !cards.length || (why && cards.length === 1);
   put($("hw-cards-head"), cards.length > 1 ? "Graphics cards" : "Graphics card");
   putHtml($("hw-cards-list"), cards.map((c) => `<div class="gpu"><div class="name">${esc(c.title)}</div>${c.text ? `<p class="why-text">${esc(c.text)}</p>` : ""}
     <div class="rows">${c.facts.map(([k, x]) => `<div class="row"><span class="k">${esc(k)}</span><span class="v">${esc(unitText(x))}</span></div>`).join("")}</div>
@@ -1172,11 +1301,35 @@ function renderSettings() {
   $("set-startup").setAttribute("aria-checked", String(!!st.on));
   $("startup-note").textContent = st.error || "In the tray, no window. Adds a Vantage shortcut to your Startup folder.";
   $("startup-note").className = st.error ? "warn" : "";
-  $("quit-note").textContent = vals.close_to_tray ? "Closing the window only hides Vantage in the tray." : "Closing the window quits Vantage.";
+  $("quit-note").textContent = vals.close_to_tray && (v.tray || !SYS.linux) ? "Closing the window only hides Vantage in the tray." : "Closing the window quits Vantage.";
+  if (SYS.linux) {
+    $("tray-why").textContent = v.tray || v.selftest ? "History and alerts go on. Off: closing the window quits Vantage"
+      : "This desktop shows no tray icons now, so closing the window quits Vantage. On GNOME they need the AppIndicator extension.";
+    $("tray-why").className = v.tray || v.selftest ? "" : "warn";
+    put($("about-tray"), v.tray ? "In the top bar" : "Not available (closing the window quits)");
+  }
   // hotkeys
   const rows = $("hk-rows");
   const focused = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.hk : null;
-  rows.innerHTML = Object.entries(v.hotkeys).map(([name, h]) => {
+  const sc = SYS.linux ? v.shortcut : null;  // Linux: the desktop has to offer the hotkeys, so each has a switch
+  if (sc) {
+    rows.innerHTML = Object.entries(v.hotkeys).map(([name, h]) => {
+      const key = sc.keys[name], first = name === "window";
+      const [cls, text] = !sc.available ? ["warn", first ? sc.why : ""] : key.on ? ["ok", first ? "Ready. It is a shortcut in GNOME's keyboard settings; switching it off takes it out." : "Ready"]
+        : ["", first ? "Off. Switching it on adds a shortcut to GNOME's keyboard settings." : "Off"];
+      return `<div class="field"><span class="k">${esc(h.label)}<small class="${cls}">${esc(text)}</small></span><span class="v hkline">`
+        + (sc.available ? `<input class="hk" readonly data-hk="${esc(name)}" data-key="${esc(h.key)}" value="${esc(key.text)}" aria-label="${esc(h.label)} hotkey">` : "")
+        + `<button class="toggle${key.on ? " on" : ""}" role="switch" data-shortcut="${esc(name)}" aria-checked="${key.on}" aria-label="${esc(h.label)} hotkey on"${sc.available ? "" : " disabled"}></button></span></div>`;
+    }).join("");
+    rows.querySelectorAll("[data-shortcut]").forEach((b) => b.addEventListener("click", async () => {
+      let r = null;
+      try { r = api && await api.set_shortcut(!sc.keys[b.dataset.shortcut].on, b.dataset.shortcut); } catch (e) { /* closing */ }
+      if (!r) return;
+      SET.view = r.settings;
+      if (!r.ok) toast(r.error);
+      renderSettings();
+    }));
+  } else rows.innerHTML = Object.entries(v.hotkeys).map(([name, h]) => {
     const [cls, text] = h.state === "later" ? ["", `Saved; works from step ${h.step}`]
       : h.state === "no tray" && v.selftest ? ["", "Not registered in the self-test"] : (HK_STATE[h.state] || ["", h.state]);
     return `<div class="field"><span class="k">${esc(h.label)}<small class="${cls}">${esc(text)}</small></span>`
@@ -1270,7 +1423,7 @@ function setupSettings() {
   });
   $("al-test").addEventListener("click", async () => {
     const sent = api && await api.test_notification();
-    toast(sent ? "Test notification sent" : "No tray icon: notifications are not available");
+    toast(sent ? "Test notification sent" : SYS.linux ? "This desktop shows no notifications" : "No tray icon: notifications are not available");
   });
 }
 
@@ -1315,15 +1468,18 @@ function toast(text) {
 async function connect() {
   api = window.pywebview.api;
   const info = await api.info();
+  if (!info.selftest) useSystem(info);  // the self-test looks at the whole page first, then does this
   document.getElementById("version").textContent = `${info.name || "Vantage"} ${info.version || ""}`;
   document.getElementById("about-version").textContent = info.version || "—";
-  document.getElementById("about-tray").textContent = info.tray ? "In the notification area" : "Not available (closing the window quits)";
+  document.getElementById("about-tray").textContent = info.tray && info.linux ? "In the top bar" : info.tray ? "In the notification area" : "Not available (closing the window quits)";
   await loadSettings();  // units for every screen
   const first = info.screen || "overview";
   const loads = { settings: [refreshAlerts, refreshPower], mini: [refreshMini], overlay: [refreshOverlay], gaming: [refreshGames], history: [refreshHistory] };
   const load = async (screens) => { for (const id of screens) for (const ask of loads[id] || []) await ask(); };
   const others = Object.keys(loads).filter((id) => id !== first);
   await load(info.selftest ? Object.keys(loads) : [first]);  // what comes up first; the self-test looks at every screen at once
+  SELF.info = info;
+  if (info.selftest && info.linux) await refreshUsage("24h");
   if (info.selftest) { await refreshHistory("7d"); await refreshHistory("30d"); await refreshMemory(); await loadSession(3); }  // the self-test switches ranges synchronously
   show(first, false);
   await tick();
@@ -1338,6 +1494,57 @@ async function connect() {
     if (current === "history" && Date.now() >= HI.due) refreshHistory();
     if (LIVE.snap && LIVE.snap.sensors.state === "starting") setTimeout(tick, 300);  // the first temperatures as soon as they are there
   }, 1000);
+}
+
+/* The self-test's last part on Linux: what isn't there yet is off the page, and the rest is still whole. */
+const SELF = { info: {} };
+function checkLinux(check) {
+  useSystem(SELF.info);
+  renderSettings();
+  const seen = (el) => el.getClientRects().length > 0;
+  const names = Array.from(document.querySelectorAll(".nav button")).filter(seen).map((b) => b.dataset.screen);
+  check(names.join(" ") === "overview gaming overlay hardware history mini settings", `linux: screens ${names.join(", ")}`);
+  const left = [], blank = [];
+  for (const id of names) {
+    show(id, false);
+    left.push(...Array.from(document.querySelectorAll("[data-needs]")).filter((el) => SYS.missing.has(el.dataset.needs) && seen(el)));
+    blank.push(...Array.from(document.querySelectorAll(`section[data-screen="${id}"] canvas.graph`)).filter((c) => seen(c) && c.dataset.drawn !== "1"));
+  }
+  check(left.length === 0 && blank.length === 0, `linux: ${left.length} parts shown that aren't there yet, ${blank.length} graphs not drawn`);
+  show("settings", false);
+  const keys = Array.from(document.querySelectorAll("#hk-rows input.hk")).map((i) => i.value).join(" "), sw = document.querySelectorAll("#hk-rows [data-shortcut]");
+  check(keys === "Ctrl+Alt+V Ctrl+Alt+O Ctrl+Alt+M" && sw.length === 3 && !document.querySelector("#hk-rows [data-shortcut].on") && seen($("al-list")), `linux: hotkeys "${keys}", ${sw.length} switches, all off`);
+  show("gaming", false);
+  renderHud();
+  check(seen($("gm-hud")) && !$("gm-hud-on").classList.contains("on") && /loads into the game/.test($("gm-hud").textContent) && /anti-cheat/.test($("gm-hud").textContent)
+    && seen($("gm-hud-cmd")) && $("gm-hud-cmd").value.includes("install mangohud") && !seen($("gm-hud-option")), `linux: FPS through MangoHud is off, says what it does and how to get it ("${$("gm-hud-cmd").value}")`);
+  const hud = GM.view.mangohud;
+  GM.view.mangohud = Object.assign({}, hud, { on: true, installed: true, problem: "" });
+  renderHud();
+  check(seen($("gm-hud-option")) && /play\.sh['"]? %command%$/.test($("gm-hud-option").value) && !seen($("gm-hud-cmd")), "linux: switched on, it gives the launch option");
+  GM.view.mangohud = hud;
+  renderHud();
+  show("mini", false);
+  renderMini();
+  check(seen($("mini-preview")) && seen($("test-notify")) && !seen($("mini-tray")) && $("mini-note").textContent.startsWith("Always on top"), "linux: mini panel, without the tray temperatures");
+  // two made-up graphics cards, one of them asleep: each has its card, and it says so
+  const snap = LIVE.snap, hw = HW.view, one = { id: "a", latest: snap.gpu.latest, detail: snap.gpu.detail, error: null };
+  const two = { id: "b", latest: null, detail: { name: "Second demo GPU" }, error: "Switched off to save power." };
+  LIVE.snap = Object.assign({}, snap, { gpu: Object.assign({}, snap.gpu, { all: [one, two] }) });
+  HW.view = Object.assign({}, hw, { cards: [{ group: "GPU", title: "Demo GPU", text: "", facts: [["Load", "34 %"]], notes: [] }, { group: "GPU 2", title: "Second demo GPU", text: two.error, facts: [], notes: [] }] });
+  show("overview", false);
+  const both = [$("gpu-load").textContent, (document.querySelector("#gpu-temp-2") || {}).textContent, $("ov-cards").className].join(" | ");
+  show("hardware", false);
+  const listed = Array.from(document.querySelectorAll("#hw-cards-list .name")).map((el) => el.textContent).join(" | ");
+  LIVE.snap = Object.assign({}, snap, { gpu: { latest: null, detail: {}, error: "No graphics card found.", all: [] } });
+  show("overview", false);
+  const none = !seen($("gpu-card")) && !document.querySelector("#gpu-card-2") && $("ov-cards").className === "grid g3";
+  LIVE.snap = Object.assign({}, snap, { gpu: Object.assign({}, snap.gpu, { all: [one] }) }); HW.view = hw;
+  show("overview", false);
+  check(both === "34 | Switched off to save power. | grid g5" && listed === "Demo GPU | Second demo GPU" && none && $("ov-cards").className === "grid g4", `linux: graphics cards: two "${both}", "${listed}"; none: ${none}`);
+  LIVE.snap = snap;
+  show("history", false);
+  check(US.views["24h"] && /GB/.test($("us-ram").textContent) && $("us-note").textContent.startsWith("The lines"), `linux: history of CPU ${$("us-cpu").textContent}, memory ${$("us-ram").textContent}`);
 }
 
 /* Run by `vantage.py --selftest`: visit every screen, check it shows and its graphs drew. Synchronous. */
@@ -1536,6 +1743,7 @@ function vantageSelfTest() {
   useUnits(saved);
   check(fOk && fHw && fGm && fHi && /°/.test(shown("cpu-temp")), `units: °F and MB/s shown on Overview and Hardware, then back (${shown("cpu-temp")})`);
   check(api !== null, "page reached Python");
+  if (SELF.info.linux) checkLinux(check);
   check(errors.length === 0, `${errors.length} page errors`);
   show("overview", false);
   return { ok, lines, errors };

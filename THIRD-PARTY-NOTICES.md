@@ -44,6 +44,16 @@ full licence text of each is in its `licenses` folder. The source zip has none o
 | psutil | memory, processes, drives | BSD-3-Clause | `psutil.txt` |
 | PyInstaller's starter program | `Vantage.exe` itself | GPL-2.0 with an exception that allows shipping it with any program | `pyinstaller.txt` |
 
+## Shipped in the Linux download only: three Python libraries
+The `.deb` has these in it, unchanged except that pywebview's parts for other systems are left out (among them Microsoft's DLLs). The licence texts are in
+`/usr/share/doc/vantage/licenses`. Python, GTK, WebKitGTK, PyGObject, psutil and the rest are your system's own packages.
+
+| Program | Used for | Licence | Licence file |
+| --- | --- | --- | --- |
+| pywebview | the main window | BSD-3-Clause | `pywebview.txt` |
+| bottle | used by pywebview | MIT | `bottle.txt` |
+| proxy_tools (2013 Armin Ronacher, 2014 Jonathan Tushman) | used by pywebview | BSD-2-Clause (its own licence file; its package page says MIT) | `proxy_tools.txt` |
+
 ## Not shipped: installed or downloaded by you
 Vantage does not include any of these (Python and its packages: only the source zip leaves them out). You install or download them yourself from their makers, under their own licences;
 Vantage's setup only copies them, on your own PC, from where you put them to `C:\Program Files\Vantage`.

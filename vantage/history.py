@@ -18,6 +18,8 @@ the store. All times are epoch seconds; the page does the units.
 import re
 import time
 
+from . import LINUX
+
 RANGES = {  # range: (seconds shown by the temperature line, its bucket)
     "24h": (86400, 1800),
     "7d": (7 * 86400, 3 * 3600),
@@ -229,3 +231,61 @@ def demo_session(sid, now):
                                         ("cpu.power", 70 + 8 * wave, 10), ("gpu.power", 150 + 6 * wave, 8)):
                 rows.append((t, metric, avg, avg - spread, avg + spread, 60))
     return session_build(session, rows, 30, selftest=True)
+
+
+# ---- CPU, graphics, memory, drives and network (shown on Linux, under the temperatures)
+USAGE_STEP = {"24h": 300, "7d": 1800, "30d": 7200}  # seconds per point
+USAGE = {"cpu": "cpu.load", "gpu": "gpu.load", "gpu2": "gpu2.load", "gpu3": "gpu3.load", "gpu4": "gpu4.load", "vram": "gpu.vram", "ram": "ram.used", "down": "net.down", "up": "net.up"}
+USAGE_DRIVES = {"read": re.compile(r"disk\.\d+\.read"), "write": re.compile(r"disk\.\d+\.write")}  # added up over the drives
+
+
+def usage_build(rng, now, rows, selftest=False):
+    """rows: {line: [Store.series() of each metric in it]} for the lines of USAGE and USAGE_DRIVES.
+    {"range", "since", "until", "t": [bucket middles], "lines": {line: [average] (None: nothing recorded, a gap)},
+     "highest": {line: [the highest single reading, its bucket's middle] or None}, "error", "selftest"}."""
+    rng = valid(rng)
+    step = USAGE_STEP[rng]
+    until, since = float(now), float(now) - RANGES[rng][0]
+    buckets = list(range(int(since // step) * step, int(until) + 1, step))
+    middle = {b: min(until, max(since, b + step / 2)) for b in buckets}
+    lines, highest = {}, {}
+    for line in (*USAGE, *USAGE_DRIVES):
+        total, top = {}, None
+        for series in rows.get(line) or []:
+            for b, avg, _, hi in series:
+                if b in middle:
+                    total[b] = total.get(b, 0.0) + avg
+                    if top is None or hi > top[0]:
+                        top = [hi, middle[b]]
+        lines[line], highest[line] = [total.get(b) for b in buckets], top
+    return {"range": rng, "since": since, "until": until, "t": list(middle.values()), "lines": lines, "highest": highest,
+            "error": None, "selftest": bool(selftest)}
+
+
+def usage_view(store, rng, now):
+    """usage_build() from the history database (None: nothing recorded)."""
+    rng = valid(rng)
+    if store is None:
+        return usage_build(rng, now, {})
+    since, step = now - RANGES[rng][0] - USAGE_STEP[rng], USAGE_STEP[rng]
+    try:
+        known = store.names()
+        wanted = {line: [metric] for line, metric in USAGE.items()}
+        wanted.update({line: [m for m in known if pattern.fullmatch(m)] for line, pattern in USAGE_DRIVES.items()})
+        rows = {line: [store.series(m, since, now + 1, step) for m in metrics] for line, metrics in wanted.items()}
+    except Exception as e:
+        return dict(usage_build(rng, now, {}), error=f"{type(e).__name__}: {e}")
+    return usage_build(rng, now, rows)
+
+
+def usage_demo(rng, now):
+    """Made-up usage with a gap, for the self-test."""
+    import math
+    rng = valid(rng)
+    span, step = RANGES[rng][0], USAGE_STEP[rng]
+    rows = {}
+    for line, base in (("cpu", 20.0), ("gpu", 30.0), ("vram", 2.4 * 1024 ** 3), ("ram", 14.0 * 1024 ** 3), ("read", 2e6), ("write", 1e6), ("down", 1.5e6), ("up", 2e5)):
+        points = [(b, base * (1 + 0.4 * math.sin(i / 9))) for i, b in enumerate(range(int((now - span) // step) * step, int(now) + 1, step))
+                  if not 0.30 <= i * step / span < 0.38]
+        rows[line] = [[(b, v, v * 0.8, v * 1.5) for b, v in points]]
+    return usage_build(rng, now, rows, selftest=True)

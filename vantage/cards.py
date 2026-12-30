@@ -2,12 +2,8 @@
 (gpu.py), AMD (amd.py) and Intel (intel.py) through theirs, and for these two and any other maker what Windows itself says
 (wingpu.py) for whatever the maker's library doesn't give.
 
-Cards is the readers' GPU part. data() is that of the main card (a separate card before one built into the processor, then the one
-with the most memory), plus
-    "all": [{"id", "latest", "detail", "error"}] every card, the main one first
-    "game": the id of the card the running game draws with, or None (no game, only one card, or it can't be told)
-What a card doesn't tell is None, and detail["notes"] says what is missing. Which cards there are is looked up at the start and
-again every SCAN_SECS, so a card that comes, goes or gets a new driver is noticed. Nothing here changes a setting.
+Cards is the readers' GPU part (what it has in common with Linux' is in cardlist.py). The main card is a separate card before one
+built into the processor, then the one with the most memory. Nothing here changes a setting.
 
 An NVIDIA card's numbers are exactly what readers.GpuReader gives. A driver library of another maker is only ever asked on a
 thread of its own (Patient): one that hangs costs that card's readings, not Vantage.
@@ -17,24 +13,18 @@ import re
 import threading
 import time
 
-from . import amd, gpu, intel, wingpu
+from . import amd, gpu, intel, names, wingpu
+from .cardlist import GB, KEYS, LOOKS, NAMES, NONE_FOUND, CardList, Given, shows  # noqa: F401  (NONE_FOUND: the tests)
 
-SCAN_SECS = 30.0
 PLAY_SECS = 10.0  # how often it is looked up which card the game draws with
 FIRST_WAIT, WAIT = 1.5, 0.5  # seconds a sample waits for a maker's library: the first time, later
 STUCK_SECS = 10.0  # after this long without an answer it is said to be stuck
-LOOKS = 5  # samples before a reading a card never gave is called missing
-KEYS = ("temp", "power", "limit", "gfx", "mem", "fan", "util", "vram_used", "reasons")
 LIBRARIES = {"AMD": amd.Adl, "Intel": intel.Igcl}
-NONE_FOUND = "No graphics card found."
 GONE = "The card doesn't answer now. Its driver may be being updated."
 NO_DRIVER = "{} own driver isn't installed or doesn't run, so there are no readings."
-NAMES = {"temp": "temperature", "power": "power", "gfx": "core clock", "mem": "memory clock", "fan": "fan", "util": "load",
-         "vram_used": "memory in use"}
 MORE = {"hotspot": ("Hot spot", "°C", 0), "memtemp": ("Memory temperature", "°C", 0), "volt": ("Core voltage", "V", 3),
         "video": ("Video engine load", "%", 0)}
 IN_PROCESSOR = re.compile(r"Radeon(?!.*\bPro\b).*\bGraphics$|Radeon(?:\s*\(TM\))?\s+\d{3}M$", re.I)
-GB = 1024 ** 3
 
 
 def looks_integrated(card):
@@ -164,7 +154,7 @@ class Card:
         self.patient = Patient(lambda: library(found.place), clock) if library else None
         self.first, self.known, self.problem = True, False, None
         self.latest, self.error, self.detail = None, None, {}
-        self.given, self.looks = set(), 0
+        self.given = Given()
 
     def _library(self):
         """What the maker's library says now, {} if nothing; self.problem says why."""
@@ -216,13 +206,10 @@ class Card:
         if self.integrated and shared is not None:
             more.append(("shared", "Shared RAM used", shared / GB, "GB", 2))
         if not more and all(v is None for v in out.values()):
-            self.latest, self.error = None, GONE if self.given else self.problem or "Its driver gives no readings."
+            self.latest, self.error = None, GONE if self.given.given else self.problem or "Its driver gives no readings."
             self.detail = self._details(now, has_memory)
             return
-        self.given |= {k for k, v in out.items() if v is not None}
-        if now.get("rpm") is not None:
-            self.given.add("fan")
-        self.looks += 1
+        self.given.saw(out, *(["fan"] if now.get("rpm") is not None else []))
         self.latest = dict(out, more=more, reason_names=[], hardware_slowdown=None)
         self.error, self.detail = None, self._details(now, has_memory)
 
@@ -231,18 +218,14 @@ class Card:
         rpms = now.get("rpms") or ([now["rpm"]] if now.get("rpm") is not None else [])
         fans = [[now.get("fan") if i == 0 else None, rpm] for i, rpm in enumerate(rpms)] or (
             [[now["fan"], None]] if now.get("fan") is not None else [])
-        return {"name": card.name or f"{card.maker} graphics".strip().capitalize(), "vram": card.memory if has_memory else None,
+        return {"name": names.gpu(card.name) or f"{card.maker} graphics".strip().capitalize(), "vram": card.memory if has_memory else None,
                 "driver": made.version if made else None, "max_gfx": now.get("max_gfx"), "max_mem": now.get("max_mem"),
                 "default_limit": None, "min_limit": None, "max_limit": None, "slow_temp": self.windows.slow_temp, "pcie_max": None,
                 "fans": len(fans), "link": None, "fan_speeds": fans, "integrated": self.integrated, "maker": card.maker,
-                "shared": card.shared or None, "notes": self._notes(has_memory), "absent": self._absent()}
-
-    def _absent(self):
-        """The readings this card never gave, once it has been asked often enough."""
-        return [k for k in NAMES if k not in self.given] if self.looks >= LOOKS else []
+                "shared": card.shared or None, "notes": self._notes(has_memory), "absent": self.given.absent()}
 
     def _notes(self, has_memory):
-        out, absent = [self.problem] if self.problem else [], self._absent()
+        out, absent = [self.problem] if self.problem else [], self.given.absent()
         if self.integrated and not has_memory:
             out.append("It has no memory of its own: it uses the computer's RAM.")
         if self.integrated and "fan" in absent:
@@ -257,7 +240,7 @@ class Card:
 
     def data(self):
         return {"id": self.found.id, "latest": self.latest, "detail": dict(self.detail) or {
-            "name": self.found.name, "integrated": self.integrated, "maker": self.found.maker, "notes": []}, "error": self.error}
+            "name": names.gpu(self.found.name), "integrated": self.integrated, "maker": self.found.maker, "notes": []}, "error": self.error}
 
     def close(self):
         if self.patient:
@@ -278,21 +261,19 @@ def find(cards=wingpu.cards, listed=wingpu.listed):
     return [c for c in found if c.usable or c.vendor in wingpu.MAKERS]
 
 
-class Cards:
-    """In the place of readers.GpuReader, for any number of cards of any maker."""
+class Cards(CardList):
+    """Every graphics card Windows knows."""
 
     def __init__(self, find=find, open_nvidia=gpu.Nvml, libraries=None, windows=wingpu.Readings, memory=None, playing=None):
+        super().__init__()
         self.find, self.open_nvidia, self.windows = find, open_nvidia, windows
         self.libraries = LIBRARIES if libraries is None else libraries
         self.memory, self.playing = memory or wingpu.Memory(), playing or wingpu.Playing()
-        self.cards = {}  # key -> card
-        self.game_pid = None  # the running game, set by the readers before each step
-        self.latest, self.error = None, None
-        self._scan_due = self._play_due = None
+        self._play_due = None
         self._played, self._game = None, None  # (the pid looked up, the counter name of its card)
 
     # ---- which cards there are
-    def _scan(self):
+    def scan(self):
         found = self.find()
         if found is None or not any(c.vendor == wingpu.NVIDIA for c in found):
             # Windows names no NVIDIA card: its library is still asked, as it always was
@@ -315,22 +296,18 @@ class Cards:
                 new[key] = SilentCard(c)
             else:
                 new[key] = Card(c, self.libraries.get(c.maker), self.windows)
-        changed = set(new) != set(self.cards)
-        for key in set(self.cards) - set(new):
-            self.cards[key].close()
-        self.cards = new
-        if changed and any(isinstance(c, Card) for c in new.values()):
+        if self.keep(new) and any(isinstance(c, Card) for c in new.values()):
             try:
                 self.memory.rebuild()
             except Exception:
                 self.memory.close()
 
-    def _shown(self):
+    def shown(self):
         """The cards to show, the main one first. An NVIDIA card Windows doesn't name counts only while its driver answers."""
         cards = [c for c in self.cards.values() if not getattr(c, "hidden", False) or c.reader.latest]
         return sorted(cards, key=lambda c: (not c.usable and not c.data()["latest"], c.integrated, -c.found.memory, c.found.place))
 
-    def _find_game(self, t, shown):
+    def find_game(self, t, shown):
         """The card the running game draws with. Only looked up with more than one card: with one it is that one."""
         if self.game_pid is None or len(shown) < 2:
             self._game = self._played = None
@@ -347,36 +324,15 @@ class Cards:
         if second:
             self.playing.close()  # looked for anew next time: a game starts more parts of a card as it goes
 
+    def game(self, shown):
+        return next((c.found.id for c in shown if self._game and c.found.counter == self._game), None)
+
     # ---- the readers thread
-    def step(self, t):
-        if self._scan_due is None or not 0 <= self._scan_due - t <= SCAN_SECS:
-            self._scan()
-            self._scan_due = t + SCAN_SECS
-        memory = self.memory.read() if any(isinstance(c, Card) for c in self.cards.values()) else ({}, {})
-        for card in self.cards.values():
-            try:
-                card.step(t, memory)
-            except Exception as e:  # one card's trouble doesn't take the others away
-                card.fail(f"{type(e).__name__}: {e}", t)
-        shown = self._shown()
-        self._find_game(t, shown)
-        main = shown[0].data() if shown else {"latest": None, "error": NONE_FOUND}
-        self.latest, self.error = main["latest"], main["error"]
-
-    def _fail(self, text, t):
-        self.latest, self.error = None, text
-        self._scan_due = None
-
-    def data(self):
-        shown = self._shown()
-        found = [card.data() for card in shown]
-        game = next((c.found.id for c in shown if self._game and c.found.counter == self._game), None)
-        return {"latest": self.latest, "detail": found[0]["detail"] if found else {}, "error": self.error, "all": found, "game": game}
+    def ask(self, t):
+        self.each(t, self.memory.read() if any(isinstance(c, Card) for c in self.cards.values()) else ({}, {}))
 
     def close(self):
-        for card in self.cards.values():
-            card.close()
-        self.cards, self._scan_due = {}, None
+        super().close()
         self.memory.close()
         self.playing.close()
 
@@ -384,7 +340,6 @@ class Cards:
 def report(cards=None, wait=time.sleep):
     """Lines for --graphics: everything the drivers and Windows say about the graphics cards here, to send with a report about
     wrong readings. No serial numbers and no names of programs."""
-    from .hardware import gpu_cards
     lines = []
     for c in find() or []:
         lines += [f"{c.name or '?'} (maker {c.vendor:04x}, place {c.id}, kind {c.flags:#x}): {c.memory / GB:.2f} GB of its own, "
@@ -408,17 +363,4 @@ def report(cards=None, wait=time.sleep):
         except (Late, amd.DriverError) as e:
             lines.append(f"  {c.maker}'s library: {'no answer' if isinstance(e, Late) else e}")
         patient.close()
-    cards = cards or Cards()
-    try:
-        for i in range(LOOKS + 1):
-            cards.step(round(time.time(), 1))
-            if i < LOOKS:
-                wait(1.0)
-        data = cards.data()
-    finally:
-        cards.close()
-    lines += ["", "Vantage shows:"] if data["all"] else ["", NONE_FOUND]
-    for card in gpu_cards(data):
-        lines.append(f"{card['group']}: {card['title']}{' - ' + card['text'] if card['text'] else ''}")
-        lines += [f"  {label}: {text}" for label, text in card["facts"]] + [f"  ({note})" for note in card["notes"]]
-    return lines
+    return lines + shows(cards or Cards(), wait)

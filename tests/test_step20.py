@@ -1,25 +1,59 @@
-"""Step 20: the drives in order, the main one first, with one name each (drives.py, names.py), and that a drive's history, min / max
-and alerts stay with it. Every drive here is made up, except in TestThisComputer (reads only; not with --quick).
+"""Step 20: the drives in order, the main one first, with one name each (drives.py, names.py), the same on Windows and Linux, and that
+a drive's history, min / max and alerts stay with it. Every drive here is made up, except in TestThisComputer (reads only; not
+with --quick).
 
-    python tests\\test_step20.py             everything
-    python tests\\test_step20.py --quick     without asking the real Windows
+    python tests/test_step20.py             everything
+    python tests/test_step20.py --quick     without asking the real computer
 
-Nothing opens a window, and nothing is written outside a temp folder.
+The first half is the Windows version's test, run with Windows' wording on both systems; the classes from
+TestLinuxDrives on are Linux only, with made-up /sys and /proc folders. Nothing opens a window, and nothing is written outside a
+temp folder.
 """
+import contextlib
+import hashlib
+import importlib.util
 import json
 import os
+import shutil
 import struct
 import sys
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path[:0] = [ROOT, os.path.join(ROOT, "tests")]
 QUICK = "--quick" in sys.argv
 
+import vantage  # noqa: E402
 from test_step2 import FakeSource  # noqa: E402
-from vantage import alerts, drives, hardware, names, packaged, readers, settings, store, winperf  # noqa: E402
+from vantage import alerts, drives, hardware, names, readers, settings, store  # noqa: E402
+if vantage.LINUX:
+    from vantage.linux import app, disks, hwmon, perf  # noqa: E402
+
+LINUX = unittest.skipUnless(vantage.LINUX, "Linux only")
+
+
+def load_winperf():
+    """winperf.py, also where there is no Windows: only its questions to a drive are used here, with made-up answers."""
+    with mock.patch.dict(sys.modules, {} if not vantage.LINUX else {name: mock.Mock(PDH_FMT_DOUBLE=0x200) for name in ("win32pdh", "winreg")}):
+        spec = importlib.util.spec_from_file_location("vantage.winperf_test", os.path.join(ROOT, "vantage", "winperf.py"))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+    return module
+
+
+winperf = load_winperf()
+
+
+class AsWindows(unittest.TestCase):
+    """The shared code as Windows runs it."""
+
+    def setUp(self):
+        patch = mock.patch.object(drives, "LINUX", False)
+        patch.start()
+        self.addCleanup(patch.stop)
 
 TB = 10 ** 12
 
@@ -47,7 +81,7 @@ def heads(listed):
     return [d["head"] for d in listed]
 
 
-class TestOrder(unittest.TestCase):
+class TestOrder(AsWindows):
     def order(self, *rows, infos=None):
         """rows: (letters, fact) in Windows' order."""
         found = drives.arrange({str(n): disk(letters) for n, (letters, _) in enumerate(rows)}, infos, {str(n): f for n, (_, f) in enumerate(rows)})
@@ -119,7 +153,7 @@ class TestOrder(unittest.TestCase):
 MB, GB = 10 ** 6, 10 ** 9
 
 
-class TestSpace(unittest.TestCase):
+class TestSpace(AsWindows):
     """How full a drive is, in words: drives.space(), and the same on every screen."""
 
     def snap(self, letters, volumes, size=64 * GB):
@@ -199,7 +233,7 @@ class TestSpace(unittest.TestCase):
         self.assertIn("; 20 of 500 MB; D: is only 500 MB of this 64 GB drive.", "\n".join(readers.describe(snap)))
 
 
-class TestNames(unittest.TestCase):
+class TestNames(AsWindows):
     def test_models(self):
         for raw, want in (("Samsung SSD 970 EVO Plus 1TB", "Samsung 970 Evo Plus"), ("WDC WD10EZEX-08WN4A0", "Western Digital WD10EZEX"),
                           ("CT1000MX500SSD1", "Crucial MX500"), ("ST2000DM008-2FR102", "Seagate ST2000DM008"), ("ADATA SU000 ", "ADATA SU000"),
@@ -211,8 +245,9 @@ class TestNames(unittest.TestCase):
                          ["512 GB", "500 GB", "1 TB", "1 TB", "2 TB", "1.92 TB", "4 TB", "", ""])
 
 
-class TestRegister(unittest.TestCase):
+class TestRegister(AsWindows):
     def setUp(self):
+        super().setUp()
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.path = os.path.join(tmp.name, "data", "drives.json")
@@ -271,10 +306,11 @@ class TestRegister(unittest.TestCase):
 OLD, NEW, HDD = fact("Old", ident="OLD"), fact("New", "NVMe", ident="NEW"), fact("Big", ssd=False, ident="HDD")
 
 
-class TestStaysWithItsDrive(unittest.TestCase):
+class TestStaysWithItsDrive(AsWindows):
     """The same three drives before and after another start: other disk numbers, another main drive."""
 
     def setUp(self):
+        super().setUp()
         self.names = drives.Names()
         self.before = ({"0": disk("C:", 10.0), "1": disk("D:", 20.0)}, {0: dict(OLD, main=True), 1: HDD}, {0: info(41, "Old"), 1: info(42, "Big", False)})
         self.after = ({"0": disk("D:", 21.0), "1": disk("C:", 30.0), "2": disk("E:", 11.0)}, {0: HDD, 1: dict(NEW, main=True), 2: OLD},
@@ -365,7 +401,7 @@ class TestStaysWithItsDrive(unittest.TestCase):
         self.assertNotRegex(json.dumps(self.snap(self.after)), "OLD|NEW|HDD")
 
 
-class TestEverywhereTheSame(unittest.TestCase):
+class TestEverywhereTheSame(AsWindows):
     def test_all_screens(self):
         snap = readers.demo_snapshot(1000.0)
         want = ["Main drive (C:) · SSD", "Second drive (D:) · Hard drive"]
@@ -381,7 +417,8 @@ class TestEverywhereTheSame(unittest.TestCase):
         with open(os.path.join(ROOT, "vantage", "ui", "app.js"), encoding="utf-8") as f:
             page = f.read()
         self.assertIn("const listed = snap.drives ||", page)
-        self.assertIn("vantage.drives", packaged.MODULES)
+        with open(os.path.join(ROOT, "vantage", "packaged.py"), encoding="utf-8") as f:
+            self.assertIn('"vantage.drives"', f.read())
 
 
 class DriveSource(FakeSource):
@@ -410,8 +447,9 @@ class FakeGpu:
         return {"latest": None, "detail": {}, "error": None, "all": [], "game": None}
 
 
-class TestReader(unittest.TestCase):
+class TestReader(AsWindows):
     def setUp(self):
+        super().setUp()
         self.source = DriveSource()
         self.r = readers.Readers(gpu=FakeGpu(), windows=readers.WindowsReader(lambda: self.source))
 
@@ -466,7 +504,7 @@ def geometry(size):
     return struct.pack("<q4Iq", 0, 0, 0, 0, 512, size)
 
 
-class TestWindowsAnswers(unittest.TestCase):
+class TestWindowsAnswers(AsWindows):
     """winperf's questions, against made-up answers."""
 
     def facts(self, first, seek=b"", size=b""):
@@ -509,8 +547,8 @@ class TestWindowsAnswers(unittest.TestCase):
         self.assertEqual(got[0]["model"], "D0")
 
 
-@unittest.skipIf(QUICK, "--quick")
-class TestThisComputer(unittest.TestCase):
+@unittest.skipIf(QUICK or vantage.LINUX, "Windows only, not with --quick")
+class TestThisWindowsComputer(AsWindows):
     def test_reads_only(self):
         source = winperf.WindowsSource()
         try:
@@ -522,6 +560,317 @@ class TestThisComputer(unittest.TestCase):
         self.assertEqual(len(got), len(disks))
         self.assertEqual([d["main"] for d in got], [True] + [False] * (len(got) - 1))
         self.assertIn(os.environ["SystemRoot"][:2].upper(), got[0]["letters"])
+
+
+# ---------------------------------------------------------------- Linux: the same rules, other facts
+def put(root, path, text):
+    path = os.path.join(root, *path.split("/"))
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "wb" if isinstance(text, bytes) else "w") as f:
+        f.write(text)
+
+
+class Computer:
+    """Made-up /sys, /run and /proc folders with drives that can come, go and change their names."""
+    NVME, SATA, USB = "pci0/{0}/nvme/nvme{0}", "pci0/ata{0}/host{0}/target{0}:0:0/{0}:0:0:0", "pci0/usb1/1-{0}/1-{0}:1.0/host{0}/target{0}:0:0/{0}:0:0:0"
+
+    def __init__(self, root):
+        self.root, self.seq, self.mounts, self.sizes = root, 0, [], {}
+        for folder in ("sys/block", "sys/class/block", "proc"):
+            os.makedirs(os.path.join(root, folder))
+        self.mount()
+
+    def add(self, name, place, model, gb=1000, wwid=None, parts=1, seq=None, **files):
+        self.seq += 1
+        device = os.path.join(self.root, "sys/devices", place.format(self.seq))
+        os.makedirs(device, exist_ok=True)
+        block = os.path.join(self.root, "sys/block", name)
+        os.makedirs(block)
+        os.symlink(device, os.path.join(block, "device"))
+        put(self.root, os.path.relpath(device, self.root) + "/model", model + "\n")
+        for file, text in dict({"dev": f"8:{self.seq}", "diskseq": str(seq or self.seq), "size": str(int(gb * GB / 512)), "queue__rotational": "0",
+                                "removable": "0", "wwid": wwid if wwid is not None else f"id.{model}"}, **files).items():
+            put(block, file.replace("__", "/"), text if isinstance(text, bytes) else text + "\n")
+        for n in range(1, parts + 1):
+            part = f"{name}{'p' if name[-1].isdigit() else ''}{n}"
+            put(block, f"{part}/partition", f"{n}\n")
+            os.symlink(os.path.join(block, part), os.path.join(self.root, "sys/class/block", part))
+
+    def over(self, name, *parts):
+        """A volume (LVM, RAID, encryption) over these partitions."""
+        for part in parts:
+            os.makedirs(os.path.join(self.root, "sys/block", name, "slaves", part))
+        os.symlink(os.path.join(self.root, "sys/block", name), os.path.join(self.root, "sys/class/block", name))
+
+    def remove(self, name):
+        for link in os.listdir(os.path.join(self.root, "sys/class/block")):
+            if link.startswith(name):
+                os.unlink(os.path.join(self.root, "sys/class/block", link))
+        shutil.rmtree(os.path.join(self.root, "sys/block", name))
+
+    def rename(self, was, name):
+        os.rename(os.path.join(self.root, "sys/block", was), os.path.join(self.root, "sys/block", name))
+
+    def mount(self, **folders):
+        """device="/folder", or device=("/folder", total, free); total None: it can't be read. Underscores in no names."""
+        self.mounts, self.sizes = [], {}
+        for device, where in folders.items():
+            where, total, free = where if isinstance(where, tuple) else (where, 900 * GB, 400 * GB)
+            self.mounts.append(SimpleNamespace(device=f"/dev/{device}", mountpoint=where))
+            self.sizes[where] = (total, free)
+        put(self.root, "proc/self/mounts", repr(self.mounts))
+
+    def usage(self, where):
+        total, free = self.sizes[where]
+        if total is None:
+            raise PermissionError(where)
+        return SimpleNamespace(total=total, used=total - free, free=free)
+
+    @contextlib.contextmanager
+    def running(self):
+        """What psutil says is mounted. (realpath of a made-up /dev/sda1 is itself.)"""
+        with mock.patch.object(perf.psutil, "disk_partitions", side_effect=lambda all: self.mounts), \
+                mock.patch.object(perf.psutil, "disk_usage", side_effect=self.usage):
+            yield
+
+    def readers(self, register=None):
+        known = disks.Drives(self.root + "/sys", self.root + "/run")
+        r = readers.Readers(gpu=FakeGpu(), windows=readers.WindowsReader(lambda: perf.LinuxSource(self.root + "/proc", self.root + "/sys", drives=known)),
+                            switch=hwmon.Sensors(self.root + "/sys", self.root + "/proc", drives=known), register=register)
+        return r
+
+
+@LINUX
+class LinuxCase(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = tmp.name
+        self.pc = Computer(tmp.name)
+        run = self.pc.running()
+        run.__enter__()
+        self.addCleanup(run.__exit__, None, None, None)
+        put(self.tmp, "proc/meminfo", "MemTotal: 1000 kB\nMemAvailable: 600 kB\n")
+        put(self.tmp, "proc/loadavg", "0 0 0 1/2 3\n")
+        self.path = os.path.join(self.tmp, "drives.json")
+
+    def drives(self, t=1.0, r=None):
+        return (r or self.pc.readers()).step(t)["drives"]
+
+
+class TestLinuxDrives(LinuxCase):
+    def test_every_kind_the_main_one_first_and_usb_last(self):
+        self.pc.add("nvme0n1", Computer.NVME, "Example Fast")
+        self.pc.add("sda", Computer.USB, "Stick", removable="1", queue__rotational="1")
+        self.pc.add("sdb", Computer.SATA, "ST2000DM008-2FR102", gb=2000, queue__rotational="1")
+        self.pc.add("sdc", Computer.SATA, "Samsung SSD 870 EVO 500GB", gb=500)
+        self.pc.add("sdd", Computer.SATA, "CT1000MX500SSD1")
+        self.pc.add("vda", "pci0/virtio1", "")
+        self.pc.mount(sdd1="/", nvme0n1p1="/data", sda1="/a")
+        got = self.drives()
+        self.assertEqual(heads(got), ["Main drive · SSD", "Second drive · SSD", "Third drive · SSD", "Fourth drive · Hard drive", "Fifth drive",
+                                      "Sixth drive · USB drive"])
+        self.assertEqual([d["detail"] for d in got], ["Crucial MX500 · 1 TB", "Example Fast · 1 TB", "Samsung 870 Evo · 500 GB",
+                                                      "Seagate ST2000DM008 · 2 TB", "1 TB", "Stick · 1 TB"])
+        self.assertEqual([d["bus"] for d in got], ["SATA", "NVMe", "SATA", "SATA", "Virtual", "USB"])
+
+    def test_one_drive(self):
+        self.pc.add("nvme0n1", Computer.NVME, "Samsung SSD 980 PRO 1TB")
+        self.pc.mount(nvme0n1p1="/")
+        got = self.drives()
+        self.assertEqual([(d["head"], d["detail"], d["main"], d["key"]) for d in got], [("Main drive · SSD", "Samsung 980 Pro · 1 TB", True, "0")])
+
+    def test_main_through_encryption(self):
+        self.pc.add("nvme0n1", Computer.NVME, "A")
+        self.pc.add("nvme1n1", Computer.NVME, "B")
+        self.pc.over("dm-0", "nvme1n1p1")
+        self.pc.over("dm-1", "dm-0")
+        self.pc.mount(**{"dm-1": "/"})
+        self.assertEqual([d["raw"] for d in self.drives()], ["B", "A"])
+
+    def test_linux_on_a_usb_drive(self):
+        self.pc.add("nvme0n1", Computer.NVME, "A")
+        self.pc.add("sda", Computer.USB, "Case")
+        self.pc.mount(sda1="/")
+        self.assertEqual(heads(self.drives()), ["Main drive · USB SSD", "Second drive · SSD"])
+
+    def test_the_system_does_not_say(self):
+        """A live stick runs from memory: no drive holds /."""
+        self.pc.add("nvme0n1", Computer.NVME, "A")
+        self.pc.add("sda", Computer.SATA, "B")
+        got = self.drives()
+        self.assertEqual(heads(got), ["First drive · SSD", "Second drive · SSD"])
+        self.assertFalse(any(d["main"] for d in got))
+
+    def test_outside_the_case(self):
+        self.pc.add("nvme0n1", "pci0/thunder/{0}/nvme/nvme{0}", "Thunderbolt case")
+        put(self.tmp, "sys/devices/pci0/thunder/removable", "removable\n")
+        self.pc.add("mmcblk0", "pci0/mmc0/mmc0:0001", "", device__type="SD", device__name="CARD")
+        self.pc.add("mmcblk1", "pci0/mmc1/mmc1:0001", "", device__type="MMC", device__name="CHIP")
+        self.pc.add("mmcblk1boot0", "pci0/mmc1/mmc1:0001x", "", device__name="CHIP")
+        self.pc.add("sda", Computer.SATA, "Disk", queue__rotational="1")
+        self.pc.mount(sda1="/")
+        self.assertEqual([(d["head"], d["bus"]) for d in self.drives()], [("Main drive · Hard drive", "SATA"), ("Second drive · SSD", "eMMC"),
+                         ("Third drive · External drive", "SD card"), ("Fourth drive · External SSD", "NVMe")])
+
+    def test_mounting_one_moves_nothing(self):
+        for name, model in (("sda", "A"), ("sdb", "B"), ("sdc", "C")):
+            self.pc.add(name, Computer.SATA, model)
+        self.pc.mount(sda1="/")
+        r = self.pc.readers()
+        self.assertEqual([d["raw"] for d in self.drives(1.0, r)], ["A", "B", "C"])
+        self.pc.mount(sda1="/", sdc1="/a")
+        got = self.drives(2.0, r)
+        self.assertEqual([d["raw"] for d in got], ["A", "B", "C"])
+        self.assertEqual(got[2]["space"]["text"], "500 of 900 GB", "seen in the same second")
+
+    def test_plugged_in_and_out(self):
+        self.pc.add("sda", Computer.USB, "Stick", removable="1")
+        self.pc.add("sdb", Computer.SATA, "Main")
+        self.pc.mount(sdb1="/")
+        r = self.pc.readers()
+        self.assertEqual([d["raw"] for d in self.drives(1.0, r)], ["Main", "Stick"])
+        self.pc.add("sdc", Computer.SATA, "New")
+        got = self.drives(2.0, r)
+        self.assertEqual([(d["raw"], d["key"]) for d in got], [("Main", "1"), ("New", "100"), ("Stick", "0")])
+        self.pc.remove("sda")
+        self.assertEqual([d["raw"] for d in self.drives(3.0, r)], ["Main", "New"])
+        self.pc.add("sda", Computer.USB, "Other stick", removable="1")
+        self.assertEqual([(d["raw"], d["key"]) for d in self.drives(4.0, r)], [("Main", "1"), ("New", "100"), ("Other stick", "101")])
+        self.pc.add("sdd", Computer.USB, "Stick", removable="1")
+        self.assertEqual({d["raw"]: d["key"] for d in self.drives(5.0, r)}["Stick"], "0", "its own number again, under another name")
+
+    def test_two_sticks_that_say_the_same(self):
+        for name in ("sda", "sdb"):
+            self.pc.add(name, Computer.USB, "Case", wwid="t10.Same")
+        self.assertEqual(len({d["key"] for d in self.drives()}), 2)
+
+
+class TestLinuxSpace(LinuxCase):
+    def setUp(self):
+        super().setUp()
+        self.pc.add("nvme0n1", Computer.NVME, "Main", parts=2)
+        self.pc.add("sda", Computer.USB, "Stick", gb=64, removable="1")
+
+    def space(self, **more):
+        self.pc.mount(nvme0n1p1="/", **more)
+        snap = self.pc.readers().step(1.0)
+        found, health = snap["drives"][1]["space"], hardware.drive_health(snap)[1]
+        facts = dict(health["facts"])
+        self.assertEqual(facts.get("Space used", facts.get("Space")), found["text"], "the same in drive health")
+        self.assertEqual(health["used"], found["percent"])
+        for text in found.values():
+            self.assertNotRegex(str(text), "Windows|letter")
+        return found
+
+    def test_a_small_partition(self):
+        self.assertEqual(self.space(sda1=("/a", 500 * MB, 480 * MB)),
+                         {"text": "20 of 500 MB", "note": "Only 500 MB of this 64 GB drive is mounted. The rest isn't counted.", "percent": 4.0})
+
+    def test_not_mounted(self):
+        got = self.space()
+        self.assertEqual((got["text"], got["percent"]), ("Not mounted", None))
+        self.assertIn("once the drive is opened", got["note"])
+
+    def test_it_cannot_be_read(self):
+        got = self.space(sda1=("/a", None, None))
+        self.assertEqual((got["text"], got["percent"]), ("Space can't be read", None))
+        self.assertIn("Linux can't read /a", got["note"])
+        self.assertEqual(self.space(sda1=("/a", 0, 0))["text"], "Space can't be read", "never 0 of 0 GB")
+
+    def test_one_of_two_partitions_cannot_be_read(self):
+        self.pc.mount(nvme0n1p1="/", nvme0n1p2=("/b", None, None))
+        got = self.pc.readers().step(1.0)["drives"][0]["space"]
+        self.assertEqual((got["text"], got["note"]), ("500 of 900 GB", "Without /b, which Linux can't read."))
+
+    def test_a_volume_over_two_drives_counts_once(self):
+        self.pc.add("sdb", Computer.SATA, "One")
+        self.pc.add("sdc", Computer.SATA, "Two")
+        self.pc.over("dm-0", "sdb1", "sdc1")
+        self.pc.mount(nvme0n1p1="/", **{"dm-0": ("/big", 2000 * GB, 500 * GB)})
+        got = {d["raw"]: d["space"] for d in self.pc.readers().step(1.0)["drives"]}
+        self.assertEqual(got["One"]["text"], "1,500 of 2,000 GB")
+        self.assertEqual((got["Two"]["text"], got["Two"]["percent"]), ("Counted on another drive", None))
+
+
+class TestLinuxStays(LinuxCase):
+    """What belongs to a drive stays with it."""
+
+    def two(self, first, second):
+        for name, model in (("sda", first), ("sdb", second)):
+            self.pc.add(name, Computer.SATA, model)
+
+    def clear(self):
+        for name in ("sda", "sdb"):
+            self.pc.remove(name)
+
+    def test_history_after_a_start_with_other_names(self):
+        self.two("A", "B")
+        self.pc.mount(sda1="/")
+        first = self.pc.readers(drives.Register(self.path)).step(1.0)
+        self.assertEqual([(d["raw"], d["key"]) for d in first["drives"]], [("A", "0"), ("B", "1")])
+        self.clear()
+        self.two("B", "A")  # the next start finds them the other way round, and runs from the other one
+        self.pc.mount(sda1="/")
+        second = self.pc.readers(drives.Register(self.path)).step(1.0)
+        self.assertEqual([(d["what"], d["raw"], d["key"]) for d in second["drives"]], [("Main drive", "B", "1"), ("Second drive", "A", "0")])
+        names_by_key = {r["id"].split(".")[0]: r["drive"][2] for r in hardware.rows(second) if "drive" in r}
+        self.assertEqual(names_by_key, {"Drives/1": "B", "Drives/0": "A"})
+        with open(self.path) as f:
+            self.assertNotRegex(f.read(), "id\\.|Model")
+
+    def test_numbers_of_an_older_vantage(self):
+        """drives.json of 0.21 and 0.22: {"n", "label", "kind", "seen"} for each drive. Its history must stay with its drive."""
+        self.two("A", "B")
+        salt, size = "abc", int(1000 * GB / 512) * 512
+        def code(model):
+            return hashlib.sha256(f"{salt}|id.{model}|{model}|{size}".encode()).hexdigest()[:32]
+        with open(self.path, "w") as f:
+            json.dump({"salt": salt, "drives": {code("A"): {"n": 3, "label": 2, "kind": "drive", "seen": 20000},
+                                                code("B"): {"n": 0, "label": None, "kind": "", "seen": 20000}}}, f)
+        self.pc.add("sdc", Computer.SATA, "C")
+        got = {d["raw"]: d["key"] for d in self.pc.readers(drives.Register(self.path)).step(1.0)["drives"]}
+        self.assertEqual(got, {"A": "3", "B": "0", "C": "100"})
+        self.assertFalse([n for n in os.listdir(self.tmp) if "broken" in n])
+        got = {d["raw"]: d["key"] for d in self.pc.readers(drives.Register(self.path)).step(1.0)["drives"]}
+        self.assertEqual(got, {"A": "3", "B": "0", "C": "100"}, "and again from the file as it is written now")
+
+    def test_temperature_goes_with_its_drive(self):
+        self.two("A", "B")
+        self.pc.mount(sdb1="/")
+        for n, (name, temp) in enumerate((("sda", 31), ("sdb", 42))):
+            put(self.tmp, f"sys/class/hwmon/hwmon{n}/name", "drivetemp\n")
+            put(self.tmp, f"sys/class/hwmon/hwmon{n}/temp1_input", f"{temp}000\n")
+            os.symlink(os.path.realpath(os.path.join(self.tmp, "sys/block", name, "device")), os.path.join(self.tmp, f"sys/class/hwmon/hwmon{n}/device"))
+        r = self.pc.readers()
+        r.sensors_on = True
+        r.switch.set(True)
+        snap = r.step(1.0)
+        got = store.extract(snap)
+        self.assertEqual((snap["drives"][0]["raw"], got["disk.0.temp"], got["disk.1.temp"]), ("B", 31, 42))
+        a = alerts.Alerts(settings.clean({"alert_drive_temp": 40}), linux=True)
+        for t in range(12):
+            a.add(dict(snap, t=1000.0 + t))
+        self.assertEqual([e["title"] for e in a.view()["active"]], ["Main drive is hot"])
+
+    def test_readings_text(self):
+        self.two("A", "B")
+        self.pc.mount(sdb1="/")
+        text = "\n".join(app.describe(dict(self.pc.readers().step(1.0), gpu={"all": [], "error": "none", "latest": None, "detail": {}})))
+        self.assertLess(text.index("Main drive · SSD · B"), text.index("Second drive · SSD · A"))
+        self.assertIn("  Not mounted", text)
+
+
+@LINUX
+@unittest.skipIf(QUICK, "--quick")
+class TestThisLinuxComputer(unittest.TestCase):
+    def test_reads_only(self):
+        known = disks.Drives()
+        source = perf.LinuxSource(drives=known)
+        got = drives.arrange({str(n): d for n, d in source.counters()["disks"].items()}, {}, {str(n): f for n, f in source.facts().items()})
+        self.assertEqual(len(got), len(known.numbered()))
+        self.assertLessEqual(sum(d["main"] for d in got), 1)
+        self.assertTrue(not any(d["main"] for d in got) or got[0]["main"])
 
 
 if __name__ == "__main__":

@@ -4,7 +4,7 @@ The page is loaded from disk (a file:// address, so pywebview starts no web serv
 only through Api's methods, which pass on to the core over link.py. Closing the window ends this
 process. It also closes by itself if the core goes away.
 
-Exit codes: 0 closed normally, 2 the core can't be reached, 3 pywebview / WebView2 missing,
+Exit codes: 0 closed normally, 2 the core can't be reached, 3 pywebview / WebView2 (Linux: WebKitGTK) missing,
 4 the page didn't come up.
 """
 import ctypes
@@ -14,12 +14,16 @@ import sys
 import threading
 import time
 import traceback
-import winreg
 
-from . import DATA, FROZEN, NAME, RES, icon, link, screens, themes, winstyle
+from . import CACHE, DATA, FROZEN, LINUX, NAME, RES, icon, link, screens, themes, winstyle
+if LINUX:
+    from .linux import window as linux_window
+else:
+    import winreg
 
 PAGE = os.path.join(RES, "vantage", "ui", "index.html")
-STORAGE = os.path.join(DATA, "webview2")
+STORAGE = os.path.join(CACHE, "webkit") if LINUX else os.path.join(DATA, "webview2")
+GUI, RENDERER = (linux_window.GUI, "gtkwebkit2") if LINUX else ("edgechromium", "edgechromium")  # pywebview's names
 SIZE, MIN_SIZE = (1280, 820), (960, 640)
 LOAD_TIMEOUT = 20.0
 WEBVIEW2_KEY = r"Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
@@ -43,6 +47,8 @@ def webview2_version():
 
 def problem():
     """Why the window can't open, or None."""
+    if LINUX:
+        return linux_window.problem() or (None if os.path.isfile(PAGE) else f"The page {PAGE} is missing.")
     try:
         import clr  # noqa: F401  (pythonnet, which pywebview draws its window with)
         import webview  # noqa: F401
@@ -68,6 +74,7 @@ class Api:
         must not hold up the page's once-a-second calls); None: link.ClientLink."""
         self._link = conn
         self._own_link = own_link or link.ClientLink
+        self._apart, self._apart_lock = None, threading.Lock()  # _call_apart's connection
         self._ready = threading.Event()
         self._window = None
         self._hello = None
@@ -99,6 +106,10 @@ class Api:
     def history(self, rng="24h"):
         """The History screen: temperatures and gaming time over "24h", "7d" or "30d" (anything else: 24h)."""
         return self._call("history", rng if rng in ("24h", "7d", "30d") else "24h")
+
+    def usage(self, rng="24h"):
+        """The History screen on Linux: CPU, memory, drives and network over the same ranges as history()."""
+        return self._call("usage", rng if rng in ("24h", "7d", "30d") else "24h")
 
     def session(self, sid):
         """One past play for the Session view, by its id from games()."""
@@ -144,13 +155,17 @@ class Api:
         """One setting; the core checks it (settings.check) before saving. Only plain values pass."""
         if not isinstance(key, str) or not isinstance(value, (bool, int, float, str)):
             return {"ok": False, "error": "not a setting", "settings": None}
-        out = self._call("set_setting", key[:40], value[:40] if isinstance(value, str) else value)
+        out = self._call_apart("set_setting", key[:40], value[:40] if isinstance(value, str) else value)
         if key == "theme" and out and out.get("ok") and self._window is not None:
-            winstyle.style(_hwnd(self._window), out["value"])  # the page does the rest itself
+            _style(self._window, out["value"])  # the page does the rest itself
         return out
 
     def set_startup(self, on):
         return self._call("set_startup", bool(on))
+
+    def set_shortcut(self, on, name="window"):
+        """A hotkey on or off (Linux): "window", "overlay" or "mini"."""
+        return self._call_apart("set_shortcut", bool(on), str(name)[:20])
 
     def alerts(self):
         return self._call("alerts")
@@ -182,7 +197,7 @@ class Api:
         return self._call("game_list", exe[:100], kind)
 
     def test_notification(self):
-        return self._call("notify", NAME, "Notifications work. Alerts will appear like this.")
+        return self._call_apart("notify", NAME, "Notifications work. Alerts will appear like this.")
 
     def quit_app(self):
         return self._call("quit")
@@ -191,6 +206,19 @@ class Api:
         if self._window is not None:
             threading.Thread(target=self._window.destroy, daemon=True).start()
         return True
+
+    def _call_apart(self, name, *args):
+        """Linux: a request the desktop answers in the end (D-Bus). On a second connection, made once, so that a slow
+        desktop doesn't hold up the page's once-a-second calls. Windows: as _call."""
+        if not LINUX:
+            return self._call(name, *args)
+        try:
+            with self._apart_lock:
+                if self._apart is None:
+                    self._apart = self._own_link()
+            return self._apart.call(name, *args)
+        except link.LinkError:
+            return self._call(name, *args) if self._apart is None else None
 
     def _call(self, name, *args):
         try:
@@ -208,8 +236,20 @@ def _hwnd(window):
         return 0
 
 
+def _style(window, theme):
+    """The title bar (and on Windows the icon) in the theme's colours."""
+    if LINUX:
+        linux_window.style(window, theme)
+    else:
+        winstyle.style(_hwnd(window), theme)
+
+
 def _watch_core(pid, window):
     """Close the window if the core process ends."""
+    if LINUX:
+        linux_window.wait_for_end(pid)
+        window.destroy()
+        return
     try:
         handle = ctypes.windll.kernel32.OpenProcess(SYNCHRONIZE, False, int(pid))
     except (ValueError, OSError):
@@ -234,8 +274,11 @@ def run(selftest=False):
     if why:
         print(why, flush=True)
         return 3
+    if LINUX:
+        linux_window.watch()
     try:
         conn = link.ClientLink()
+        desk = link.ClientLink() if LINUX else None  # for what the desktop and the core want, apart from the page's requests
         hello = conn.call("hello")
     except link.LinkError as e:
         print(f"{NAME} window: {e}", flush=True)
@@ -261,9 +304,9 @@ def run(selftest=False):
                 outcome["code"] = 4
                 window.destroy()
                 return
-            if webview.renderer != "edgechromium":
-                print(f"pywebview chose the {webview.renderer} renderer, not WebView2.", flush=True)
-            winstyle.style(_hwnd(window), theme)
+            if webview.renderer != RENDERER:
+                print(f"pywebview chose the {webview.renderer} renderer, not {'WebKitGTK' if LINUX else 'WebView2'}.", flush=True)
+            _style(window, theme)
             pid = os.environ.get(link.ENV_PID)
             if pid:
                 threading.Thread(target=_watch_core, args=(pid, window), daemon=True).start()
@@ -282,9 +325,15 @@ def run(selftest=False):
                 pass
 
     picture = icon.existing(theme)  # style() draws it sharper once the window is up
-    webview.start(start, gui="edgechromium", private_mode=selftest, storage_path=None if selftest else STORAGE,
+    if LINUX:
+        linux_window.listen(window, desk)
+        linux_window.tell_front(window, desk)
+        linux_window.without_eval(window)
+    webview.start(start, gui=GUI, private_mode=selftest, storage_path=None if selftest else STORAGE,
                   icon=picture if os.path.isfile(picture) else None)
     conn.close()
+    if LINUX:
+        linux_window.leave(outcome["code"])
     return outcome["code"]
 
 

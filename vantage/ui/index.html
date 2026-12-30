@@ -63,11 +63,14 @@
           <div id="ov-fans"><h3>Fans</h3>
             <div class="rows" id="fans"><div class="row"><span class="k">Waiting for readings</span><span class="v">—</span></div></div>
             <p class="note" id="fans-note"></p></div>
+          <div data-only="linux" id="ov-more" hidden><h4>Other temperatures</h4><div class="rows" id="ov-temps"></div></div>
           <div id="ov-battery" hidden><h3>Battery</h3><div class="rows" id="battery"></div></div></div>
       </div>
       <div class="grid g2">
-        <div class="card"><h3>Drives</h3>
-          <div class="rows" id="drives"><div class="row"><span class="k">Waiting for readings</span><span class="v">—</span></div></div></div>
+        <div class="card"><h3>Drives <span class="tag" data-only="linux" hidden>last 10 minutes</span></h3>
+          <div class="rows" id="drives"><div class="row"><span class="k">Waiting for readings</span><span class="v">—</span></div></div>
+          <div data-only="linux" hidden><canvas class="graph short mt" data-live="disk"></canvas>
+            <div class="legend"><span><i style="background:var(--c1)"></i>Read, MB/s</span><span><i style="background:var(--c2)"></i>Write, MB/s</span></div></div></div>
         <div class="card"><h3>Network <span class="tag">last 10 minutes</span></h3>
           <div class="rows">
             <div class="row"><span class="k"><i class="key" style="background:var(--c2)"></i>Download</span><span class="v" id="net-down">— Mb/s</span></div>
@@ -81,7 +84,7 @@
     <section data-screen="gaming" data-title="Gaming" data-icon="gamepad">
       <div id="gm-main">
       <div class="head">
-        <div><h1>Gaming</h1><p>Live FPS, lows and frame times, your games and past sessions. Frame rates come from Windows' own frame events: nothing touches the game.</p></div>
+        <div><h1>Gaming</h1><p data-linux="Live FPS, lows and frame times, your games and past sessions. FPS needs MangoHud and is off until you switch it on below; the rest works without it.">Live FPS, lows and frame times, your games and past sessions. Frame rates come from Windows' own frame events: nothing touches the game.</p></div>
         <span class="pill quiet" id="gm-live"><span class="dot off"></span>Waiting for readings</span>
       </div>
       <div class="grid g4">
@@ -94,16 +97,26 @@
         <canvas class="graph short" id="graph-frametime" data-live="frametime"></canvas>
         <div class="legend"><span><i style="background:var(--c1)"></i>Average <b id="gm-leg-avg">—</b></span>
           <span><i style="background:var(--c2)"></i>Slowest 1% <b id="gm-leg-p99">—</b></span></div></div>
+      <div class="card" id="gm-hud" data-only="linux" hidden style="margin-bottom:16px"><h3>FPS through MangoHud <span class="tag">optional</span></h3>
+        <div class="field"><span class="k">Read FPS with MangoHud<small>MangoHud is a separate program that loads into the game. Vantage itself never does that, so this is off until you switch it on. Some games with anti-cheat may object to it: they could refuse to run, or even ban your account. Don't use it for those.</small></span>
+          <button class="toggle" role="switch" id="gm-hud-on" aria-label="Read FPS with MangoHud"></button></div>
+        <div id="gm-hud-get" hidden>
+          <p class="note warn" id="gm-hud-why"></p>
+          <div class="copyline" id="gm-hud-getline"><input type="text" readonly id="gm-hud-cmd" aria-label="Command that installs MangoHud"><button class="btn ghost" data-copy="gm-hud-cmd">Copy</button></div></div>
+        <div id="gm-hud-how" hidden>
+          <p class="note">Then start the game through Vantage. In Steam: right-click the game, Properties, and put this in Launch Options:</p>
+          <div class="copyline"><input type="text" readonly id="gm-hud-option" aria-label="Launch option"><button class="btn ghost" data-copy="gm-hud-option">Copy</button></div>
+          <p class="note">Only games started this way load MangoHud, and only while the switch is on. Its own display stays hidden. Take the launch option out again before you move or delete Vantage's folder, or the game won't start. Steam installed as a Flatpak or Snap can't use it.</p></div></div>
       <div class="grid g2">
         <div class="card" id="gm-library"><h3>Game library <span class="tag" id="gm-lib-tag"></span></h3>
           <div class="gm-scroll" id="gm-lib-scroll"><table class="games"><thead><tr><th>Game</th><th>Time played</th><th>Last played</th><th></th></tr></thead><tbody id="gm-lib"></tbody></table></div>
-          <div class="empty" id="gm-lib-empty"><b>No games yet</b>Games are found by themselves: a program from a game library folder whose window fills the screen.</div></div>
+          <div class="empty" id="gm-lib-empty"><b>No games yet</b><span data-linux="Games are found by themselves: a program from a game library folder (Steam, or a folder called Games) that uses the graphics card.">Games are found by themselves: a program from a game library folder whose window fills the screen.</span></div></div>
         <div class="card"><h3>Past sessions <span class="tag" id="gm-ses-tag"></span></h3>
           <div class="gm-scroll" id="gm-ses-scroll"><table class="games"><thead><tr><th>When</th><th class="l">Game</th><th>Avg FPS</th><th>Max temps</th></tr></thead><tbody id="gm-sessions"></tbody></table></div>
           <div class="empty" id="gm-ses-empty"><b>No sessions yet</b>Each game you play adds one, with its FPS and temperatures.</div></div>
       </div>
       <div class="card mt16"><h3>Always / never a game</h3>
-        <p class="note">For a game Vantage misses (started from elsewhere, or windowed), or a program it takes for a game by mistake. Programs are known by their file name only.</p>
+        <p class="note" data-linux="For a game Vantage misses (started from another folder), or a program it takes for a game by mistake. Programs are known by their file name only, a Windows game by its .exe.">For a game Vantage misses (started from elsewhere, or windowed), or a program it takes for a game by mistake. Programs are known by their file name only.</p>
         <div class="gm-add">
           <input type="text" id="gm-exe" placeholder="game.exe" maxlength="80" spellcheck="false" aria-label="Program file name">
           <button class="btn ghost" id="gm-browse" title="Pick the program; only its file name is used">Browse…</button>
@@ -149,7 +162,7 @@
       </div>
       <div class="grid g12">
         <div class="card"><h3>Look <span class="tag">saved at once</span></h3>
-          <div class="field"><span class="k">Corner<small>Of the screen the game is on</small></span>
+          <div class="field"><span class="k">Corner<small data-linux="Of the main screen, clear of the top bar and the dock">Of the screen the game is on</small></span>
             <div class="corner-pick" id="ov-corner">
               <button data-corner="top-left" title="Top left"></button><button data-corner="top-right" class="on" title="Top right"></button>
               <button data-corner="bottom-left" title="Bottom left"></button><button data-corner="bottom-right" title="Bottom right"></button>
@@ -173,14 +186,14 @@
           <div class="field"><span class="k">Show by itself during a game<small>Shows when a game starts, hides when it ends</small></span>
             <button class="toggle" role="switch" id="ov-auto" aria-label="Show by itself during a game"></button></div>
           <div class="field"><span class="k">Hotkey<small id="ov-hk-note">Change it in Settings &gt; Hotkeys</small></span><span class="v" id="ov-hk">—</span></div>
-          <p class="note">True exclusive fullscreen hides any overlay; borderless and windowed games are fine.</p></div>
+          <p class="note" data-linux="It is a window of Vantage's own that the desktop keeps on top, also over fullscreen games. Nothing is loaded into the game. A fullscreen game may run a little slower while it shows. FPS and 1% low stay empty without MangoHud (Gaming screen).">True exclusive fullscreen hides any overlay; borderless and windowed games are fine.</p></div>
       </div>
     </section>
 
     <!-- ============ Hardware -->
     <section data-screen="hardware" data-title="Hardware" data-icon="chip">
       <div class="head">
-        <div><h1>Hardware</h1><p>Every sensor with its lowest and highest value, why the GPU slows down, and drive health. Read only.</p></div>
+        <div><h1>Hardware</h1><p data-linux="Every sensor with its lowest and highest value, the graphics card, drives and memory. Read only.">Every sensor with its lowest and highest value, why the GPU slows down, and drive health. Read only.</p></div>
         <span class="pill quiet" id="hw-live"><span class="dot off"></span>Waiting for readings</span>
       </div>
       <div class="grid g21 hw">
@@ -200,7 +213,7 @@
             <div class="rows" id="hw-why-facts"></div>
             <h4>Share of time <span id="hw-why-since"></span></h4>
             <div id="hw-slowdown" class="shares"></div></div>
-          <div class="card"><h3>Drive health <span class="tag">from SMART</span></h3>
+          <div class="card"><h3 data-linux="Drives">Drive health <span class="tag">from SMART</span></h3>
             <div id="hw-drives"><div class="empty"><b>Waiting for readings</b></div></div></div>
           <div class="card mt16" id="hw-memory"><h3>Memory</h3>
             <div class="drive"><div class="top"><b>RAM</b><span id="hm-ram">—</span></div><div class="bar"><b id="hm-ram-bar"></b></div>
@@ -208,7 +221,7 @@
             <div class="drive" id="hm-vram-row"><div class="top"><b>VRAM</b><span id="hm-vram">—</span></div><div class="bar"><b id="hm-vram-bar"></b></div></div>
             <h4>Top programs by memory</h4>
             <div class="rows" id="hm-programs"><div class="row"><span class="k">Waiting for readings</span><span class="v">—</span></div></div>
-            <p class="note">All processes of a program together, as Task Manager's Memory column counts them.</p></div>
+            <p class="note" data-linux="All processes of a program together, counted as the Memory column of System Monitor does.">All processes of a program together, as Task Manager's Memory column counts them.</p></div>
         </div>
       </div>
     </section>
@@ -216,7 +229,7 @@
     <!-- ============ History -->
     <section data-screen="history" data-title="History" data-icon="clock">
       <div class="head">
-        <div><h1>History</h1><p>Temperatures and gaming time over time, from what Vantage keeps in data\history.db.</p></div>
+        <div><h1>History</h1><p data-linux="Temperatures, load, memory, drives and network over time, from what Vantage keeps in your user folder.">Temperatures and gaming time over time, from what Vantage keeps in data\history.db.</p></div>
         <div class="seg" id="hist-range"><button data-v="24h" class="on">24 h</button><button data-v="7d">7 days</button><button data-v="30d">30 days</button></div>
       </div>
       <div class="card" style="margin-bottom:16px"><h3>Temperatures <span class="tag" id="hist-tag">24 hours · highest</span></h3>
@@ -224,6 +237,23 @@
         <div class="legend"><span><i style="background:var(--c1)"></i>CPU max <b id="hist-cpu">—</b></span>
           <span><i style="background:var(--c2)"></i>GPU max <b id="hist-gpu">—</b></span><span id="hist-leg-gpu2" hidden><i class="dash" style="background:var(--c3)"></i>GPU 2 max <b id="hist-gpu2">—</b></span></div>
         <p class="note" id="hist-note"></p></div>
+      <div data-only="linux" hidden>
+        <div class="grid g2" id="us-cards">
+          <div class="card"><h3>CPU <span class="tag us-tag">24 hours</span></h3><canvas class="graph short" data-live="usage" data-key="cpu"></canvas>
+            <div class="legend"><span><i style="background:var(--c1)"></i>Highest <b id="us-cpu">—</b></span></div></div>
+          <div class="card" id="us-card-gpu"><h3>Graphics card <span class="tag us-tag">24 hours</span></h3><canvas class="graph short" data-live="usage" data-key="gpu"></canvas>
+            <div class="legend"><span><i style="background:var(--c2)"></i>Highest <b id="us-gpu">—</b></span><span id="us-leg-gpu2" hidden><i style="background:var(--c3)"></i>GPU 2, highest <b id="us-gpu2">—</b></span></div></div>
+          <div class="card"><h3>Memory <span class="tag us-tag">24 hours</span></h3><canvas class="graph short" data-live="usage" data-key="ram"></canvas>
+            <div class="legend"><span><i style="background:var(--c1)"></i>Highest <b id="us-ram">—</b></span></div></div>
+          <div class="card" id="us-card-vram"><h3>Graphics memory <span class="tag us-tag">24 hours</span></h3><canvas class="graph short" data-live="usage" data-key="vram"></canvas>
+            <div class="legend"><span><i style="background:var(--c2)"></i>Highest <b id="us-vram">—</b></span></div></div>
+          <div class="card"><h3>Drives <span class="tag us-tag">24 hours</span></h3><canvas class="graph short" data-live="usage" data-key="drives"></canvas>
+            <div class="legend"><span><i style="background:var(--c1)"></i>Read, highest <b id="us-read">—</b></span><span><i style="background:var(--c2)"></i>Write, highest <b id="us-write">—</b></span></div><p class="note" id="us-drives"></p></div>
+          <div class="card"><h3>Network <span class="tag us-tag">24 hours</span></h3><canvas class="graph short" data-live="usage" data-key="net"></canvas>
+            <div class="legend"><span><i style="background:var(--c2)"></i>Download, highest <b id="us-down">—</b></span><span><i style="background:var(--c3)"></i>Upload, highest <b id="us-up">—</b></span></div></div>
+        </div>
+        <p class="note" id="us-note"></p>
+      </div>
       <div class="card"><h3>Gaming time <span class="tag" id="hist-play-tag">24 hours</span></h3>
         <canvas class="graph short" id="graph-playtime" data-live="playtime"></canvas>
         <div class="rows" id="hist-games"></div></div>
@@ -232,7 +262,7 @@
     <!-- ============ Mini panel -->
     <section data-screen="mini" data-title="Mini panel" data-icon="panel" data-group="bottom">
       <div class="head">
-        <div><h1>Mini panel</h1><p>A small always-on-top panel and temperatures in the tray.</p></div>
+        <div><h1>Mini panel</h1><p data-linux="A small panel with the newest readings that stays above other windows.">A small always-on-top panel and temperatures in the tray.</p></div>
         <span class="pill quiet" id="mini-state"><span class="dot off"></span>Loading</span>
       </div>
       <div class="grid g21">
@@ -242,15 +272,15 @@
             <button class="toggle" role="switch" id="mini-show" aria-label="Show the mini panel"></button></div>
           <div class="field"><span class="k">Opacity</span>
             <div class="seg" id="mini-opacity"><button data-v="100">100 %</button><button data-v="85">85 %</button><button data-v="70">70 %</button><button data-v="50">50 %</button></div></div>
-          <div class="field"><span class="k">Click-through<small>Clicks go to what is behind it. Turn it off here or from the tray menu.</small></span>
+          <div class="field"><span class="k">Click-through<small data-linux="Clicks go to what is behind it. Turn it off here to drag the panel.">Clicks go to what is behind it. Turn it off here or from the tray menu.</small></span>
             <button class="toggle" role="switch" id="mini-through" aria-label="Click-through"></button></div>
           <div class="field"><span class="k">Hotkey<small id="mini-hk-note">Change it in Settings &gt; Hotkeys</small></span><span class="v" id="mini-hk">—</span></div>
         </div>
-        <div class="card"><h3>Tray</h3>
-          <div class="field"><span class="k">Temperatures in the tray<small>CPU and GPU as two small icons</small></span>
+        <div class="card"><h3><span data-linux="Alerts">Tray</span></h3>
+          <div class="field" data-needs="tray_temps"><span class="k">Temperatures in the tray<small>CPU and GPU as two small icons</small></span>
             <div class="trayline"><span class="trayicon cpu" id="tray-cpu" title="CPU">--</span><span class="trayicon gpu" id="tray-gpu" title="GPU">--</span>
               <button class="toggle" role="switch" id="mini-tray" aria-label="Temperatures in the tray"></button></div></div>
-          <p class="note" id="tray-note">Red at the alert limit. Windows 11 may put new icons behind the ^ arrow: drag them onto the taskbar to keep them in view.</p>
+          <p class="note" id="tray-note" data-needs="tray_temps">Red at the alert limit. Windows 11 may put new icons behind the ^ arrow: drag them onto the taskbar to keep them in view.</p>
           <div class="field"><span class="k">Notifications<small>Alerts while the window is closed</small></span>
             <button class="btn ghost" id="test-notify">Send a test</button></div>
         </div>
@@ -267,19 +297,19 @@
         <div class="card"><h3>Alerts <span class="tag">0 turns a limit off</span></h3>
           <div class="field"><span class="k">Watch the readings<small>Warn when a reading stays past its limit</small></span>
             <button class="toggle" role="switch" data-key="alerts" aria-label="Watch the readings"></button></div>
-          <div class="field"><span class="k">Windows notifications<small>Alerts are listed below either way</small></span>
+          <div class="field"><span class="k"><span data-linux="Desktop notifications">Windows notifications</span><small>Alerts are listed below either way</small></span>
             <button class="toggle" role="switch" data-key="notify" aria-label="Windows notifications"></button></div>
           <div class="field"><span class="k">CPU temperature<small>Package</small></span>
             <span class="num"><input type="number" data-key="alert_cpu_temp" data-temp="1" aria-label="CPU limit"><span class="u" data-unit="temp">°C</span></span></div>
           <div class="field" data-needs="gpu"><span class="k">GPU temperature</span>
             <span class="num"><input type="number" data-key="alert_gpu_temp" data-temp="1" aria-label="GPU limit"><span class="u" data-unit="temp">°C</span></span></div>
-          <div class="field"><span class="k">Drive temperature<small>Each drive the sensor reader sees</small></span>
+          <div class="field"><span class="k">Drive temperature<small data-linux="Each drive that tells its temperature">Each drive the sensor reader sees</small></span>
             <span class="num"><input type="number" data-key="alert_drive_temp" data-temp="1" aria-label="Drive limit"><span class="u" data-unit="temp">°C</span></span></div>
           <div class="field"><span class="k">RAM in use</span>
             <span class="num"><input type="number" data-key="alert_ram_pct" aria-label="RAM limit"><span class="u">%</span></span></div>
-          <div class="field" data-needs="nvidia"><span class="k">GPU slowing itself down<small>Hardware slowdown or power brake: heat or power protection</small></span>
+          <div class="field" data-needs="nvidia"><span class="k">GPU slowing itself down<small data-linux="Heat or power protection. Only NVIDIA's driver tells this.">Hardware slowdown or power brake: heat or power protection</small></span>
             <button class="toggle" role="switch" data-key="alert_gpu_slowdown" aria-label="GPU slowdown alert"></button></div>
-          <div class="field"><span class="k">A board fan stops<small>Board fans that were spinning. GPU fans stop by design when cool, so they're left out.</small></span>
+          <div class="field"><span class="k"><span data-linux="A fan stops">A board fan stops</span><small data-linux="A fan that was turning stays at 0 rpm while the CPU is at 80 °C or more. One that rests while it is cool is fine.">Board fans that were spinning. GPU fans stop by design when cool, so they're left out.</small></span>
             <button class="toggle" role="switch" data-key="alert_fan_stop" aria-label="Fan stop alert"></button></div>
           <div class="field"><span class="k">Warn after<small>How long a reading must stay past its limit</small></span>
             <span class="num"><input type="number" data-key="alert_seconds" aria-label="Seconds before warning"><span class="u">s</span></span></div>
@@ -289,19 +319,19 @@
           <div class="field mt"><span class="k">Notifications<small>Shows how an alert looks</small></span>
             <span class="btns"><button class="btn ghost" id="al-test">Send a test</button><button class="btn ghost" id="al-clear">Clear list</button></span></div>
         </div>
-        <div class="card"><h3>Tray &amp; startup</h3>
-          <div class="field"><span class="k">Start with Windows<small id="startup-note">In the tray, no window. Adds a Vantage shortcut to your Startup folder.</small></span>
+        <div class="card"><h3><span data-linux="Tray icon">Tray &amp; startup</span></h3>
+          <div class="field" data-needs="startup"><span class="k">Start with Windows<small id="startup-note">In the tray, no window. Adds a Vantage shortcut to your Startup folder.</small></span>
             <button class="toggle" role="switch" id="set-startup" aria-label="Start with Windows"></button></div>
-          <div class="field"><span class="k">Closing the window keeps Vantage in the tray<small>Off: closing the window quits Vantage</small></span>
+          <div class="field"><span class="k">Closing the window keeps Vantage in the tray<small id="tray-why">Off: closing the window quits Vantage</small></span>
             <button class="toggle" role="switch" data-key="close_to_tray" aria-label="Close to tray"></button></div>
-          <div class="field"><span class="k">Sensor reader<small>CPU, board, memory and drive temperatures and fans (task Vantage-Sensors, while Vantage runs)</small></span>
+          <div class="field" data-needs="sensor_task"><span class="k">Sensor reader<small>CPU, board, memory and drive temperatures and fans (task Vantage-Sensors, while Vantage runs)</small></span>
             <button class="toggle" role="switch" data-key="sensors" aria-label="Sensor reader"></button></div>
-          <div class="field"><span class="k">Temperatures in the tray<small>CPU and GPU as two small icons, red at the alert limit</small></span>
+          <div class="field" data-needs="tray_temps"><span class="k">Temperatures in the tray<small>CPU and GPU as two small icons, red at the alert limit</small></span>
             <button class="toggle" role="switch" data-key="tray_temps" aria-label="Temperatures in the tray"></button></div>
         </div>
-        <div class="card"><h3>Hotkeys <span class="tag">work anywhere, also in games</span></h3>
+        <div class="card"><h3>Hotkeys <span class="tag" data-linux="works in every program">work anywhere, also in games</span></h3>
           <div id="hk-rows"></div>
-          <p class="note">Click a box and press the keys: Ctrl or Alt, plus a letter, a digit or F1-F24. Backspace or Delete turns it off; Esc leaves it as it was.</p>
+          <p class="note" data-linux="Click a box and press the keys: Ctrl or Alt, plus a letter, a digit or F1-F24. Esc leaves it as it was.">Click a box and press the keys: Ctrl or Alt, plus a letter, a digit or F1-F24. Backspace or Delete turns it off; Esc leaves it as it was.</p>
         </div>
         <div class="card"><h3>Units</h3>
           <div class="field"><span class="k">Temperature</span><div class="seg" id="set-temp-unit"><button data-v="C">°C</button><button data-v="F">°F</button></div></div>
@@ -314,7 +344,7 @@
             <div class="seg" id="set-glow"><button data-v="glow">Glow</button><button data-v="flat">No glow</button></div></div>
         </div>
       </div>
-      <div class="card caps" id="pw-card" style="margin-bottom:16px"><h3>Power &amp; temperature caps <span class="tag"><span class="cap-badge" id="pw-capped" hidden>Capped</span><span id="pw-tag">opt-in · needs admin</span></span></h3>
+      <div class="card caps" data-needs="power" id="pw-card" style="margin-bottom:16px"><h3>Power &amp; temperature caps <span class="tag"><span class="cap-badge" id="pw-capped" hidden>Capped</span><span id="pw-tag">opt-in · needs admin</span></span></h3>
         <div class="field"><span class="k">Show the caps<small>Nothing changes unless you press Apply or Reset; each press asks for Windows admin permission.</small></span>
           <button class="toggle" role="switch" data-key="power_caps" aria-label="Show the power caps"></button></div>
         <div id="pw-body" hidden>
@@ -332,7 +362,8 @@
         <div class="field"><span class="k">Version</span><span class="v" id="about-version">—</span></div>
         <div class="field"><span class="k">Tray icon</span><span class="v" id="about-tray">—</span></div>
         <div class="field"><span class="k">This computer<small>Looked up at every start</small></span><span class="v" id="about-computer">—</span></div>
-        <div class="field"><span class="k">History<small>Per-minute readings in data\history.db</small></span><span class="v" id="about-history">—</span></div>
+        <div class="field"><span class="k">History<small data-linux="Per-minute readings, kept in your user folder while Vantage runs">Per-minute readings in data\history.db</small></span><span class="v" id="about-history">—</span></div>
+        <div class="field" data-only="linux" hidden><span class="k">Not available on Linux yet<small>Drive health, temperatures in the tray, starting with the system, power caps</small></span></div>
         <div class="field"><span class="k">Quit Vantage<small id="quit-note">Closing the window only hides Vantage in the tray.</small></span>
           <button class="btn ghost" id="quit">Quit</button></div></div>
     </section>

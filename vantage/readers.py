@@ -1,9 +1,9 @@
-"""The readers, sampled once a second on one background thread in the core: the graphics cards (cards.py),
-Windows' own counters, and the sensor reader's file. Each part fails on its own: a missing driver or
+"""The readers, sampled once a second on one background thread in the core: the graphics cards (cards.py, Linux:
+linux/gpus.py), the system's own counters (winperf.py, linux/perf.py), and the sensors (sensors.py, linux/hwmon.py). Each part fails on its own: a missing driver or
 an absent sensor task only shows as that part's error, the rest carries on.
 
 snapshot() is plain data (dicts, lists, numbers, strings), safe to send over the link:
-    {"t", "gpu": cards.Cards.data(), "windows": WindowsReader.data(), "sensors": {"state", "detail", "reading"},
+    {"t", "gpu": cardlist.CardList.data(), "windows": WindowsReader.data(), "sensors": {"state", "detail", "reading"},
      "game": games.GameWatcher.view() or None (the watcher runs on its own thread; this only asks it),
      "drives": the drives in the order every screen shows them, the main one first (drives.arrange)}
 Each sample also goes into `recent` (the last 10 minutes, in memory, for the Overview's graphs), into
@@ -15,12 +15,17 @@ Nothing here changes a setting.
 import threading
 import time
 
+from . import LINUX, drives, games, hardware, names, store
 from . import gpu as gpu_mod
-from . import drives, games, hardware, store
-from .winperf import pick_adapter
+if LINUX:
+    from .linux.gpus import Cards
+    from .linux.perf import LinuxSource as SystemSource, pick_adapter
+else:
+    from .cards import Cards
+    from .winperf import WindowsSource as SystemSource, pick_adapter
 
 RETRY_SECS = 10.0  # before trying NVML again after it failed or stopped answering
-MOUNT_SECS = 3.0   # a drive that just came: Windows may need a moment before its space can be read
+MOUNT_SECS = 3.0   # a drive that just came: the system may need a moment before its space can be read
 SLOW_SECS = 30.0   # adapters, drive space and which drives there are: they rarely change
 LINK_SECS = 10.0   # the GPU's PCIe link
 
@@ -43,6 +48,8 @@ class GpuReader:
             try:
                 self.device = self.open_device()
                 self.detail = dict(self.device.details(), link=None, fan_speeds=[])
+                if self.detail.get("name"):
+                    self.detail["name"] = names.gpu(self.detail["name"])
                 self._link_due = 0.0
             except gpu_mod.NvmlError as e:
                 return self._fail(str(e), t)
@@ -74,6 +81,9 @@ class GpuReader:
 
 
 class WindowsReader:
+    """CPU, memory, drives and network, from a source: winperf.WindowsSource, or linux.perf.LinuxSource on Linux. Its
+    data keeps the name "windows" in the snapshot on both, so the page, the history and the tests are the same."""
+
     def __init__(self, open_source):
         self.open_source = open_source
         self.source = None
@@ -115,7 +125,7 @@ class WindowsReader:
             self._volumes = self.source.volumes()
         perf = self.source.performance()
         threads = self.source.per_thread()
-        clock = c["perf"] * c["base"] / 100 if c["perf"] is not None and c["base"] else None
+        clock = c["perf"] * c["base"] / 100 if c["perf"] is not None and c["base"] else c.get("clock")  # Linux: itself
         self.latest = {
             "cpu": {"total": sum(threads) / len(threads) if threads else None, "threads": threads,
                     "kinds": self._kinds, "clock": clock, "base": c["base"]},
@@ -168,21 +178,17 @@ class Readers:
         """recorder: a store.Recorder that keeps per-minute history, or None (nothing written).
         register: a drives.Register that knows the drives again after a restart, or None (only for this run)."""
         if windows is None:
-            from .winperf import WindowsSource  # the real one; tests pass a fake
-            windows = WindowsReader(WindowsSource)
-        if gpu is None:
-            from .cards import Cards
-            gpu = Cards()
-        self.gpu = gpu
+            windows = WindowsReader(SystemSource)  # the real one; tests pass a fake
+        self.gpu = Cards() if gpu is None else gpu
         self.windows = windows
         self.switch = switch
         self.interval, self.clock = interval, clock
         self.recorder = recorder
         self.sensors_on = bool(sensors_on)
+        self.names = drives.Names(register)
         self.alerts = None  # an alerts.Alerts, set by the core
         self.games = None  # a games.GameWatcher, set by the core (step 7)
-        self.names = drives.Names(register)
-        self.recent = store.Recent()
+        self.recent = store.Recent(keys=store.RECENT_KEYS + (store.DISK_TOTALS if LINUX else ()))
         self.hardware = hardware.Tracker(clock=clock)
         self.lock = threading.Lock()
         self._snapshot = None
@@ -250,7 +256,7 @@ class Readers:
             self._snapshot = snap
         try:
             values = store.extract(snap)
-            self.recent.add(t, values)
+            self.recent.add(t, dict(values, **store.disk_totals(values)) if LINUX else values)
             if self.recorder is not None:
                 self.recorder.add(t, values)  # writes only when a minute is over; keeps its own errors
         except Exception:
@@ -412,7 +418,7 @@ def describe(snap, sensors_now=None):
         lines.append(f"Network  down {_fmt(None if net['down'] is None else net['down'] / 1024, ' KB/s', 1)}, "
                      f"up {_fmt(None if net['up'] is None else net['up'] / 1024, ' KB/s', 1)}")
     else:
-        lines.append(f"Windows  not read: {w['error']}")
+        lines.append(f"{'System ' if LINUX else 'Windows'}  not read: {w['error']}")
     state, detail, reading = sensors_now or (snap["sensors"]["state"], snap["sensors"]["detail"],
                                              snap["sensors"]["reading"])
     if reading:
@@ -432,7 +438,11 @@ def print_readings():
     """python vantage.py --readings: two samples a second apart (rates need two), then print. The sensor
     reader is not started: its file is only read if Vantage is running it."""
     from . import sensors
-    readers = Readers()
+    if LINUX:
+        from .linux.app import describe as describe_linux, make_readers
+        readers = make_readers()
+    else:
+        readers = Readers()
     try:
         readers.step(round(time.time(), 1))
         time.sleep(1.0)
@@ -440,6 +450,10 @@ def print_readings():
     finally:
         readers.gpu.close()
         readers.windows.close()
+    if LINUX:
+        for line in describe_linux(snap):
+            print(line)
+        return 0
     data = sensors.read_file()
     if data is None:
         installed = sensors.Tasks().installed()

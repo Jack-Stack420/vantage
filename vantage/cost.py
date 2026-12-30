@@ -17,13 +17,17 @@ import os
 import sys
 import time
 
-from . import FROZEN, LOGS, ROOT
+from . import FROZEN, LINUX, LOGS, ROOT
 
 SCRIPT = os.path.normcase(os.path.join(ROOT, "vantage.py"))
 EXE = os.path.normcase(os.path.abspath(sys.executable)) if FROZEN else None  # the packaged Vantage.exe
 PARTS = ("core", "window", "sensor reader", "FPS reader")
 PRESENTMON = "presentmon-2.6.1-x64.exe"
 PYTHONS = ("vantage.exe",) if FROZEN else ("python.exe", "pythonw.exe")  # what Vantage runs as
+WEBVIEW = ("msedgewebview2.exe",)
+if LINUX:
+    PYTHONS = ("python", "python3", "python%d.%d" % sys.version_info[:2])
+    WEBVIEW = ("webkitwebprocess", "webkitnetworkprocess", "webkitgpuprocess")
 SECONDS = (10, 600)  # what --cost accepts; default 60
 
 
@@ -57,7 +61,7 @@ def vantage_role(args):
     flags = set(args[script + 1:])
     if "--ui" in flags:
         return "window"
-    if flags <= {"--tray"}:
+    if flags <= {"--tray"} or (LINUX and flags == {"--panels"}):  # Linux: the overlay and the mini panel, which are in the core on Windows
         return "core"
     return None
 
@@ -82,7 +86,7 @@ def find(processes, readers):
     while todo:
         pid = todo.pop()
         for child in children.get(pid, []):
-            if child not in parts and names.get(child) in ("msedgewebview2.exe", PRESENTMON):
+            if child not in parts and names.get(child) in WEBVIEW + (PRESENTMON,):
                 parts[child] = parts[pid]
                 todo.append(child)
     return parts
@@ -194,7 +198,7 @@ def _usage(psutil, pids):
             p = psutil.Process(pid)
             t = p.cpu_times()
             try:
-                private = p.memory_info().private
+                private = p.memory_full_info().uss if LINUX else p.memory_info().private  # both: its own memory only
             except (psutil.Error, OSError, AttributeError):
                 private = None
             out[pid] = (t.user + t.system, private)

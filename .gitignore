@@ -23,3 +23,5 @@ CLAUDE.local.md
 AGENTS.md
 HANDOFF.md
 docs/history.md
+# Linux: the virtual environment (requirements-linux.txt)
+.venv/

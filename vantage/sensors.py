@@ -19,11 +19,15 @@ import os
 import queue
 import re
 import subprocess
+import sys
 import threading
 import time
 
-import win32api
-import win32event
+if sys.platform == "win32":  # nothing here runs on Linux; the shared modules only read its names
+    import win32api
+    import win32event
+
+from . import names
 
 TASK = "Vantage-Sensors"
 WANT = r"Local\Vantage-Sensors-Want"  # held while Vantage wants readings (also in sensor-reader.ps1)
@@ -272,7 +276,7 @@ def parse(data):
             if cpu["package"] is None:
                 cpu["package"] = next((amd[name] for name in AMD_PACKAGE if name in amd), None)
         elif kind == "Motherboard":
-            out["board"] = str(part["name"])[:60]
+            out["board"] = names.board(str(part["name"])[:60])
         elif kind == "SuperIO":
             out["chip"] = str(part["name"])[:40]
             for what, key in (("Temperature", "temps"), ("Fan", "fans"), ("Voltage", "volts")):

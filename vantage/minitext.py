@@ -92,7 +92,7 @@ def fps_pieces(game):
         return [(NONE, "dim")]
     now = play.get("now")
     if not isinstance(now, dict) or not _num(now.get("fps")):
-        return [("waiting", "dim")]
+        return [(NONE if play.get("quiet") else "waiting", "dim")]  # quiet: Linux, FPS isn't read for this game
     out = [(f"{now['fps']:.0f}", "ink")]
     if _num(play.get("low1")):
         out += [(" · ", "dim"), ("low ", "dim"), (f"{play['low1']:.0f}", "ink")]

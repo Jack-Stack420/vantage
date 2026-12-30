@@ -15,6 +15,8 @@ from ctypes import wintypes
 import psutil
 import win32pdh
 
+from . import names
+
 PDH_DOUBLE_NOCAP = win32pdh.PDH_FMT_DOUBLE | 0x8000  # "% Processor Performance" goes above 100
 SINGLE = {  # name -> counter
     "perf": r"\Processor Information(_Total)\% Processor Performance",
@@ -112,8 +114,7 @@ def battery_from(state):
 
 def machine_from(role, cpu):
     """{"kind": "laptop" | "desktop" | None (Windows doesn't say), "cpu": its name or None}"""
-    cpu = " ".join(re.sub(r"\((?:R|TM)\)|\bCPU\b(?= @)", "", str(cpu or ""), flags=re.I).split())
-    return {"kind": "laptop" if role in LAPTOP else "desktop" if role in DESKTOP else None, "cpu": cpu[:60] or None}
+    return {"kind": "laptop" if role in LAPTOP else "desktop" if role in DESKTOP else None, "cpu": names.cpu(cpu) or None}
 
 
 # ---- what a drive says about itself (drives.py makes its name and place from it). Everything is asked with no access rights at

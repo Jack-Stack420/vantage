@@ -93,6 +93,8 @@ def rows(snap):
             kind = {"P": "P-core", "E": "E-core"}.get(str(name)[:1], "Core")
             label = f"Chiplet {str(name)[3:]}" if str(name).startswith("CCD") else f"{kind} {str(name)[1:]}"
             out.append(_row("CPU", f"core.{name}", label, temp, "°C", heat=CPU_HEAT))
+        for name, temp in cpu.get("more") or []:  # Linux: what the chip tells besides
+            out.append(_row("CPU", f"more.{name}", name, temp, "°C", heat=CPU_HEAT))
         out.append(_row("CPU", "power", "Package power", cpu.get("power"), "W", 1))
         out.append(_row("CPU", "cores_power", "Cores power", cpu.get("cores_power"), "W", 1))
         if cpu.get("vcore") is not None:
@@ -119,11 +121,14 @@ def rows(snap):
             out.append(_row("Board", f"f.{name}", name, value, "rpm"))
         for name, value in r.get("volts") or []:
             out.append(_row("Board", f"v.{name}", name, value, "V", 3))
+        for name, value, unit, digits in r.get("battery") or []:
+            out.append(_row("Board", f"b.{name}", name, value, unit, digits))
 
     battery = (w or {}).get("battery")
     if battery:
         out.append(_row("Board", "b.Battery charge", "Battery charge", battery.get("percent"), "%"))
-        out.append(_row("Board", "b.Battery power (in or out)", "Battery power (in or out)", battery.get("power"), "W", 1))
+        if not any(" power " in name for name, *_ in (r or {}).get("battery") or []):  # Linux' sensors may have told it above
+            out.append(_row("Board", "b.Battery power (in or out)", "Battery power (in or out)", battery.get("power"), "W", 1))
 
     # Drives
     disks = (w or {}).get("disks") or {}
@@ -216,7 +221,8 @@ class Tracker:
                 "rows": table, "gpu": gpu_why(why_card((snap or {}).get("gpu"))), "slowdown": shares,
                 "why": tells_why((snap or {}).get("gpu")), "cards": gpu_cards((snap or {}).get("gpu")),
                 "gpu_seconds": samples, "drives": drive_health(snap),
-                "sensors": {"state": sensors.get("state"), "detail": sensors.get("detail") or ""}}
+                "sensors": {"state": sensors.get("state"), "detail": sensors.get("detail") or "",
+                            "notes": (sensors.get("reading") or {}).get("notes") or []}}
 
 
 # ------------------------------------------------------------------ the graphics cards
@@ -355,9 +361,11 @@ def _tb(v):
     return f"{v / 1e12:.1f} TB" if v >= 1e12 else f"{v / 1e9:.0f} GB" if v >= 1e9 else f"{v / 1e6:.0f} MB"
 
 
-def verdict(info, sensors_on=True):
+def verdict(info, sensors_on=True, supported=True):
     """(level, headline, text) for one drive's sensor-reader entry (sensors.parse's drives[n]) or None.
     level: good | warn | bad | unknown."""
+    if not supported:
+        return "unknown", "Health not read", "Linux lets only an administrator read a drive's own health data (SMART)."
     if not info:
         if not sensors_on:
             return "unknown", "Not read", "Drive health needs Vantage's sensor reader (see Settings)."
@@ -404,7 +412,7 @@ def drive_health(snap):
     for drive in drives.listed(snap):
         info, letters = infos.get(drive["n"]), drive["letters"]
         health = (info or {}).get("health") or {}
-        level, headline, text = verdict(info, sensors.get("state") == "on")
+        level, headline, text = verdict(info, sensors.get("state") == "on", r.get("health") is not False and sensors.get("state") != "none")
         space = drive["space"]
         facts = []
         if info:
@@ -432,6 +440,8 @@ def drive_health(snap):
             facts.append(["Space" if space["percent"] is None else "Space used", space["text"]])
         if space["note"]:
             facts.append(["About its space", space["note"]])
+        if any(x.startswith("/") for x in letters):
+            facts.append(["Used at", " ".join(letters)])  # Linux
         if drive["bus"]:
             facts.append(["Connected by", drive["bus"]])
         out.append({"n": drive["n"], "key": drive["key"], "head": drive["head"], "detail": drive["detail"], "raw": drive["raw"], "letters": letters,

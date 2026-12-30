@@ -44,6 +44,8 @@ class TestChangelog(unittest.TestCase):
         order = self.entries[::-1]
         self.assertEqual(order[0][0], (0, 1, 0))
         for (old, day), (new, later) in zip(order, order[1:]):
+            if (old, new) == ((0, 20, 1), (0, 24, 0)):
+                continue  # the Linux version, joined here, had used 0.21 to 0.23 for itself
             major, minor, patch = old
             self.assertIn(new, ((major, minor, patch + 1), (major, minor + 1, 0), (major + 1, 0, 0)), f"after {old}")
             self.assertLessEqual(day, later, new)

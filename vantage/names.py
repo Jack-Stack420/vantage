@@ -1,8 +1,8 @@
-"""Drive names people can read: brand and model from what a drive reports about itself.
+"""Hardware names people can read: brand and model from what a drive, a board, a processor or a graphics card reports about itself.
 
 A name is only cleaned up, never guessed: a part code becomes a product name only if it is in CODES, and every line there was
 checked in the maker's or a distributor's parts list. Otherwise the code itself is shown, without what follows it (a computer
-maker's own version of the part, firmware). What the drive reported stays available as "raw" (drives.py).
+maker's own version of the part, firmware). What the hardware reported stays available as "raw".
 """
 import re
 
@@ -38,6 +38,11 @@ BRANDS = [(r"western digital|wdc|wd(?=[ -])", "WD"), (r"sk ?hynix|hynix", "SK hy
           (r"pny", "PNY"), (r"patriot", "Patriot"), (r"team ?group|team(?= )", "TeamGroup"), (r"silicon power", "Silicon Power"),
           (r"gigabyte", "Gigabyte"), (r"lite-?on", "Lite-On"), (r"plextor", "Plextor"), (r"ocz", "OCZ"), (r"apple", "Apple"),
           (r"netac", "Netac"), (r"union ?memory", "Union Memory"), (r"verbatim", "Verbatim"), (r"lacie", "LaCie"), (r"maxtor", "Maxtor")]
+# Makers by their PCI number (pci.ids). Left out on purpose: makers of only the controller chip (Phison, Silicon Motion, Realtek,
+# MAXIO, InnoGrit), which is in drives of many brands.
+MAKERS = {0x144D: "Samsung", 0x1344: "Micron", 0xC0A9: "Crucial", 0x15B7: "SanDisk", 0x1C5C: "SK hynix", 0x1E0F: "KIOXIA",
+          0x1179: "Toshiba", 0x8086: "Intel", 0x025E: "Solidigm", 0x2646: "Kingston", 0x1CC1: "ADATA", 0x1BB1: "Seagate",
+          0x1D79: "Transcend", 0x14A4: "Lite-On", 0x1B96: "WD", 0x1F40: "Netac", 0x1CC4: "Union Memory", 0x1B1C: "Corsair"}
 # How a maker's part codes begin, for models without a brand in them
 PREFIXES = [(r"MZ-?[A-Z0-9]{5,}", "Samsung"), (r"MTFD[A-Z0-9]{5,}", "Micron"), (r"CT\d+\w*SSD\d", "Crucial"),
             (r"ST\d{3,}[A-Z]{2}", "Seagate"), (r"WD[A-Z]*\d+[A-Z0-9]{3,}", "WD"), (r"H[FM]S\d{3}G", "SK hynix"),
@@ -57,8 +62,8 @@ CODE = re.compile(r"(?=.*[A-Z])(?=[A-Z0-9]*\d)[A-Z0-9]{8,}(-[A-Z0-9-]+)?|[A-Z]{6
 BRIDGES = re.compile(r"\b(asmt|asmedia|jmicron|realtek|via labs|initio|asm\d+\w*|jms\d+\w*|rtl\d+\w*)\b", re.I)  # the case's chip, not the drive
 
 
-def drive(raw):
-    """(brand, model) of a drive from the model it reports; "" for what isn't known."""
+def drive(raw, maker=None):
+    """(brand, model) of a drive from the model it reports and its PCI maker number; "" for what isn't known."""
     text = BRIDGES.sub(" ", _clean(raw, 120))
     brand = ""
     for pattern, name in BRANDS:
@@ -75,7 +80,7 @@ def drive(raw):
         seen.add(low)
         words.append(word.strip(",;"))
     if not brand:
-        brand = next((name for pattern, name in PREFIXES if any(re.match(pattern, w) for w in words)), "")
+        brand = next((name for pattern, name in PREFIXES if any(re.match(pattern, w) for w in words)), "") or MAKERS.get(maker, "")
     out = []
     for word in words:
         crucial = CRUCIAL.fullmatch(word)
@@ -108,3 +113,62 @@ def size(count):
     if tb < 8.5 and round(tb) <= tb < round(tb) * 1.03:  # sold as 2 TB, holds 2.05
         return f"{round(tb)} TB"
     return f"{tb:.2f}".rstrip("0").rstrip(".") + " TB"
+
+
+# ---------------------------------------------------------------- boards and computers, processors, graphics cards
+VENDORS = [(r"asus.*", "ASUS"), (r"micro-?star.*|msi", "MSI"), (r"giga-?byte.*", "Gigabyte"), (r"asrock.*", "ASRock"), (r"dell.*", "Dell"),
+           (r"lenovo.*", "Lenovo"), (r"hp( inc\.?)?|hewlett.*", "HP"), (r"acer.*", "Acer"), (r"framework.*", "Framework"),
+           (r"apple.*", "Apple"), (r"microsoft.*", "Microsoft"), (r"samsung.*", "Samsung"), (r"razer.*", "Razer"), (r"lg.*", "LG"),
+           (r"toshiba.*", "Toshiba"), (r"dynabook.*", "Dynabook"), (r"fujitsu.*", "Fujitsu"), (r"huawei.*", "Huawei"), (r"intel.*", "Intel"),
+           (r"biostar.*", "Biostar"), (r"supermicro.*", "Supermicro"), (r"system76.*", "System76"), (r"tuxedo.*", "Tuxedo")]
+COMPUTERS = {"Dell", "Lenovo", "HP", "Acer", "Framework", "Apple", "Microsoft", "Samsung", "Razer", "LG", "Toshiba", "Dynabook", "Fujitsu",
+             "Huawei", "System76", "Tuxedo"}  # their board's name is an internal code: the computer's name says more
+BLANK = re.compile(r"(to be filled.*|default string|system (manufacturer|product name|version)|not (applicable|available|specified)|none|n/a|"
+                   r"invalid|unknown|undefined|o\.?e\.?m\.?|type1.*|x\.x|notebook|\d(\.\d)*|0+)?", re.I)
+SMALL_CASES = {"8", "9", "10", "11", "14", "30", "31", "32"}  # laptop, tablet, ... in chassis_type
+BIG_CASES = {"3", "4", "5", "6", "7", "13", "15", "16", "24", "35", "36"}  # desktop, tower, all in one, mini PC, ...
+
+
+def board(text):
+    """A board's or a computer's name with its maker once in front: "ASUS ROG Strix B550-F Gaming"."""
+    text = re.sub(r"\s*\((MS-\w+|[A-Z0-9-]{6,})\)", "", _clean(text, 80))
+    text = re.sub(r",?\s*\b(co\.?,? ?ltd\.?|inc\.|computer inc\.?|technology|corporation|corp\.)(?=\s|$)", "", text, flags=re.I).strip(" ,")
+    first, _, rest = text.partition(" ")
+    maker = next((name for pattern, name in VENDORS if re.fullmatch(pattern, first, re.I)), None)
+    if maker:
+        rest = re.sub(rf"^(international )?({re.escape(maker)}|{re.escape(first)})\s+", "", re.sub(r"^international\s+", "", rest, flags=re.I), flags=re.I)
+        return f"{maker} {capitals(rest)}".strip()
+    return capitals(text)
+
+
+def computer(dmi):
+    """The name for the Board group from Linux' DMI values {"sys_vendor", "product_name", "product_version", "product_family",
+    "board_vendor", "board_name", "chassis_type"}."""
+    got = {k: "" if BLANK.fullmatch(_clean(v)) else _clean(v) for k, v in dmi.items()}
+    def maker(text):
+        return next((name for pattern, name in VENDORS if re.fullmatch(pattern, text, re.I)), text)
+    vendor = maker(got.get("sys_vendor", ""))
+    if vendor in COMPUTERS or got.get("chassis_type") in SMALL_CASES:
+        order = ("product_version", "product_family", "product_name") if vendor == "Lenovo" else ("product_name", "product_family", "board_name")
+        name = next((got[k] for k in order if got.get(k)), "")
+        if name:
+            return board(f"{vendor} {name}")[:60]
+    if got.get("board_name"):
+        return board(f"{maker(got.get('board_vendor', ''))} {got['board_name']}".strip())[:60]
+    return board(f"{vendor} {got.get('product_name', '')}".strip())[:60]
+
+
+def cpu(text):
+    """"Intel Core i5-1234X @ 3.00GHz", without the legal words; "" if not known."""
+    return " ".join(re.sub(r"\((?:R|TM)\)|\bCPU\b(?= @)", "", str(text or ""), flags=re.I).split())[:60]
+
+
+def gpu(text):
+    """"NVIDIA Corporation GeForce(R) ..." without the legal words, no word twice in a row."""
+    text = re.sub(r"\((r|tm|c)\)|[®™]", " ", _clean(text, 80), flags=re.I)
+    text = re.sub(r"\b(Corporation|Corp\.|Inc\.|Advanced Micro Devices,?)\s*", " ", text)
+    out = []
+    for word in text.split():
+        if not out or out[-1].lower() != word.lower():
+            out.append(word)
+    return " ".join(out)

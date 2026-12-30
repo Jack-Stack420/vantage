@@ -12,6 +12,9 @@ temperatures, RAM in use, the GPU slowing itself down to protect itself, and a b
 - Fans: only the board's fans (the Super I/O chip), and only one that had been spinning for SPIN_SECS.
   GPU fans are left out on purpose: most cards stop them when cool. A header that was always at 0 rpm has
   nothing plugged in.
+- Linux (linux=True): there "the board's fans" is often a laptop's only fan, which stops by itself when it is cool. So a
+  stopped fan only counts while the CPU is at FAN_HOT or more, for FAN_SECS at least; without a CPU temperature never.
+  Every graphics card is watched, and after a pause in the readings (the computer slept) all waiting starts again.
 
 view() is plain data for the link: {"on", "active": [...], "log": [newest first]}.
 """
@@ -24,6 +27,9 @@ MARGIN = 3          # °C or % under the limit before an active alert ends
 REPEAT_SECS = 600   # one notification per alert per 10 minutes at most
 SPIN_SECS = 30      # a board fan must have spun this long before a stop counts
 DRIVE_STALE = 300   # seconds: an older drive temperature (an idle hard disk) isn't used
+FAN_HOT = 80        # Linux: °C of the CPU at which every fan that works would turn
+FAN_SECS = 30       # Linux: how long it must stay stopped at that temperature
+PAUSE_SECS = 15     # Linux: a gap in the readings this long means the computer slept
 KEEP = 50           # alerts kept in the list (memory only)
 PLACE = "settings"  # where a click on the notification leads: the list of alerts
 
@@ -49,9 +55,10 @@ def hold_text(seconds):
 class Alerts:
     """add(snap) on the readers thread; view(), configure() and clear() from any thread."""
 
-    def __init__(self, values, notify=None, clock=time.time):
-        """values: settings.clean(...). notify(title, text) -> bool shows a Windows notification."""
-        self.notify, self.clock = notify, clock
+    def __init__(self, values, notify=None, clock=time.time, linux=False):
+        """values: settings.clean(...). notify(title, text) -> bool shows a notification."""
+        self.notify, self.clock, self.linux = notify, clock, linux
+        self.last = None    # when the last snapshot was
         self.lock = threading.Lock()
         self.values = dict(values)
         self.state = {}     # key -> {"over": since, "active": entry or None, "told": last notification time}
@@ -88,6 +95,13 @@ class Alerts:
         t = self.clock() if t is None else t
         started = []
         with self.lock:
+            if self.linux:
+                if self.last is not None and not 0 <= t - self.last < PAUSE_SECS:
+                    for st in self.state.values():
+                        st["over"] = None
+                    for f in self.fans.values():
+                        f["spin"] = f["zero"] = None
+                self.last = t
             v = self.values
             unit = v.get("temp_unit", "C")
             hold = v.get("alert_seconds", 10)
@@ -137,7 +151,7 @@ class Alerts:
                 if entry:
                     started.append(entry)
             if r is not None:
-                started += self._fans(r.get("fans") or [], t, hold)
+                started += self._fans(r.get("fans") or [], t, hold, _num(cpu.get("package")), unit)
             else:  # the sensor reader stopped: fan alerts end, nothing new from them
                 for key in [k for k in self.state if k.startswith("fan:")]:
                     st = self.state[key]
@@ -173,8 +187,10 @@ class Alerts:
         body = text(value, limit) + ("" if key == "slow" else f", for {hold_text(t - st['over'])}.")
         return self._start(st, key, title, body, t, value)
 
-    def _fans(self, fans, t, hold):
+    def _fans(self, fans, t, hold, cpu=None, unit="C"):
         started = []
+        idle_is_fine = self.linux and (cpu is None or cpu < FAN_HOT)
+        hold = max(hold, FAN_SECS) if self.linux else hold
         seen = set()
         for name, rpm in fans[:40]:
             name = str(name)[:40]
@@ -194,6 +210,12 @@ class Alerts:
                     self._end(st, t)
                 continue
             f["spin"] = None
+            if idle_is_fine:
+                f["zero"] = None
+                if st["active"]:
+                    self._end(st, t)
+                    f["spun"] = True  # it did turn once: if the CPU gets hot again, it counts again
+                continue
             if not f["spun"] or not self._wanted(key):
                 continue
             if f["zero"] is None:
@@ -201,7 +223,8 @@ class Alerts:
             if st["active"] or t - f["zero"] < hold:
                 continue
             entry = self._start(st, key, f"Fan stopped: {name}",
-                                f"{name} was spinning and has read 0 rpm for {hold_text(t - f['zero'])}. "
+                                f"{name} was spinning and has read 0 rpm for {hold_text(t - f['zero'])}"
+                                + (f" while the CPU is at {temp_text(cpu, unit)}. " if self.linux else ". ") +
                                 "Check that it isn't blocked or unplugged.", t, 0.0)
             f["spun"] = False  # it must spin again before it can warn again
             started.append(entry)

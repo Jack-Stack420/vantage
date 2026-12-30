@@ -17,12 +17,13 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 
-from vantage import cards, core, gpu, readers, sensors, settings, store, uiwin, wingpu  # noqa: E402
+from vantage import cards, core, drives, gpu, readers, sensors, settings, store, uiwin, wingpu  # noqa: E402
 
 QUICK = "--quick" in sys.argv
 UI = os.path.join(ROOT, "vantage", "ui")
@@ -61,7 +62,8 @@ def full_snapshot(t=5000.0):
     r = fake_readers()
     snap = r.step(t)
     snap["sensors"] = {"state": "on", "detail": "", "reading": sensors.parse(s2.sample_file(t))}
-    return r.names.apply(snap)  # the drives' list again, now with the sensor reader's
+    with mock.patch.object(drives, "LINUX", False):  # Windows' readings, wherever this runs
+        return r.names.apply(snap)  # the drives' list again, now with the sensor reader's
 
 
 # ------------------------------------------------------------------ extract and Recent

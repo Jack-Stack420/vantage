@@ -11,6 +11,9 @@
     python vantage.py --ui         the window process; the core starts it, not you
 
 The packaged Vantage.exe (tools\\build-exe.py) takes the same words; add  | Out-Host  in PowerShell to see what it prints.
+On Linux --toggle shows or hides the window of the running Vantage, --toggle overlay and --toggle mini those (GNOME's hotkeys run
+them), --panels is the process with both, and logs go in ~/.local/state/vantage (vantage/linux). The installed package has the command
+`vantage` for all this, and --uninstall, which asks first and then removes it (--forget is a part of that).
 """
 import sys
 
@@ -28,7 +31,8 @@ def main(argv):
         # here goes wrong again in uiwin.problem(), which says so.
         import threading
         threading.Thread(target=_quietly, args=("webview",), daemon=True).start()
-        _quietly("clr")
+        if sys.platform == "win32":
+            _quietly("clr")
         from vantage import uiwin
         return uiwin.run(selftest="--selftest" in argv)
 
@@ -46,7 +50,10 @@ def main(argv):
         return print_readings()
 
     if "--graphics" in argv:
-        from vantage.cards import report
+        if sys.platform.startswith("linux"):
+            from vantage.linux.gpus import report
+        else:
+            from vantage.cards import report
         print("\n".join(report()))
         return 0
 
@@ -65,6 +72,12 @@ def main(argv):
             missing = packaged.problems()
             print("package complete" if not missing else "package: " + "; ".join(missing))
             ok = ok and not missing
+        from vantage import LAUNCHER
+        if LAUNCHER:  # the same for the Linux package
+            from vantage.linux import package
+            missing = package.problems()
+            print("package complete" if not missing else "package: " + "; ".join(missing))
+            ok = ok and not missing
         if report:
             for line in report.get("lines", []):
                 print(line)
@@ -77,6 +90,16 @@ def main(argv):
         print(f"window process exit code {code}")
         print("SELFTEST", "PASS" if ok else "FAIL")
         return 0 if ok else 1
+
+    if sys.platform.startswith("linux"):
+        if "--panels" in argv:  # the overlay and the mini panel; the core starts it, not you
+            from vantage.linux import panelwin
+            return panelwin.run()
+        if "--uninstall" in argv or "--forget" in argv:
+            from vantage.linux import package
+            return package.forget() if "--forget" in argv else package.uninstall()
+        from vantage.linux import app
+        return app.run(argv)
 
     from vantage import instance
     handle, run_it = instance.claim()
