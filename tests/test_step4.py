@@ -74,8 +74,9 @@ class TestRows(unittest.TestCase):
         self.assertEqual(by["Board/f.Fan #1"]["unit"], "rpm")
         self.assertEqual(by["Board/v.Vcore"]["digits"], 3)
         self.assertEqual(by["Drives/0.read"]["value"], 0.001, "bytes/s shown as MB/s")
-        self.assertEqual(by["Drives/1.temp"]["value"], 35.0)
-        self.assertEqual(by["Drives/1.temp"]["name"], "Example HDD temperature", "no letter: its model name")
+        self.assertEqual(by["Drives/100.temp"]["value"], 35.0)
+        self.assertEqual(by["Drives/100.temp"]["name"], "Second drive temperature", "no letter")
+        self.assertEqual(by["Drives/100.temp"]["drive"], ["Second drive · Hard drive", "Example", "Example HDD"])
         json.dumps(rows)
 
     def test_missing_parts(self):
@@ -248,7 +249,7 @@ class TestDriveHealth(unittest.TestCase):
         self.assertEqual(dict(c["facts"])["Space used"], "429 of 537 GB")
         self.assertAlmostEqual(c["used"], 80.0)
         hdd = drives["1"]  # the sensor reader only: the sample hard disk
-        self.assertEqual((hdd["title"], hdd["kind"], hdd["level"]), ("Example HDD", "Hard disk", "good"))
+        self.assertEqual((hdd["raw"], hdd["head"], hdd["level"]), ("Example HDD", "Second drive · Hard drive", "good"))
         facts = dict(hdd["facts"])
         self.assertEqual(facts["Powered on"], "1,234 h (51 days)")
         self.assertEqual(facts["Written"], "1 MB", "from the sector count (2048 x 512 bytes)")
@@ -392,8 +393,8 @@ class TestPage(unittest.TestCase):
     def test_sensor_names_are_escaped(self):
         render = self.js[self.js.index("function renderHardware"):]
         render = render[:render.index("\n}\n")]
-        self.assertIn("esc(r.name)", render)
-        self.assertIn("esc(d.title)", render)
+        for text in ("esc(r.short || r.name)", "esc(head)", "esc(detail)", "esc(d.head ||", "esc(d.detail)"):
+            self.assertIn(text, render)
         self.assertNotRegex(render, r"\$\{r\.name\}|\$\{d\.title\}")
 
 

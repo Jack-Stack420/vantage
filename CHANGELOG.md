@@ -7,6 +7,20 @@ middle number (0.13.1 -> 0.14.0), a fix the last one (0.14.0 -> 0.14.1). Commits
 The versions up to 0.14.0 were worked out afterwards from the git history (the commit is in brackets); the app itself said
 0.1.0 all that time.
 
+## 0.20.0 - 2026-12-30
+- **Drives in order, the main one first**: the main drive is the one the running Windows is on, asked from Windows and never taken from a
+  drive number, a letter or a name; an old copy of Windows on another drive doesn't count. Then the other drives inside the computer, the
+  fastest kind first (NVMe, SATA SSD, hard drive), then USB and other external drives; within a kind by drive letter.
+- **Clear names**: "Main drive (C:) · SSD", "Second drive (D:) · Hard drive", ... with brand, model and size under it. The same names in the same
+  order on the Overview, in the Hardware screen's sensors and drive health, in alerts and in `--readings`. What the drive itself reports is
+  in the tooltip.
+- **It sorts itself**: adding, removing or swapping a drive changes the order within a second, with nothing to set.
+- **A drive keeps what is its own** when its place or Windows' number for it changes: its history, its lowest and highest values and its
+  alerts. Vantage knows it again by a salted hash in `data\drives.json`; no serial number is written anywhere.
+- After a swap, the old drive's temperature and health are no longer shown for the new one. The new drive's come once Vantage is restarted.
+- A drive whose kind can't be read is still listed; if Windows doesn't say which drive is the main one, the list starts with "First drive".
+- An alert about a drive that is unplugged ends.
+
 ## 0.19.0 - 2026-12-28
 - **AMD and Intel graphics**, separate and built into the processor: name, load, clocks, temperature, power, VRAM and fan, wherever
   the card gives them, through the driver already installed and Windows itself. Nothing extra to download. **Tested only with

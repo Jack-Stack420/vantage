@@ -260,7 +260,7 @@ class TestAlerts(unittest.TestCase):
         for i in range(12):
             a.add(snap(100 + i, drives=drives, disks={"0": {"letters": ["C:"]}}))
         log = a.view()["log"]
-        self.assertEqual([e["title"] for e in log], ["Drive C: is hot"], "drive 1's temperature is too old to use")
+        self.assertEqual([e["title"] for e in log], ["First drive (C:) is hot"], "drive 1's temperature is too old to use")
 
     def test_gpu_slowdown(self):
         a, sent = self.make()

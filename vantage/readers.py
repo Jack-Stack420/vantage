@@ -4,7 +4,8 @@ an absent sensor task only shows as that part's error, the rest carries on.
 
 snapshot() is plain data (dicts, lists, numbers, strings), safe to send over the link:
     {"t", "gpu": cards.Cards.data(), "windows": WindowsReader.data(), "sensors": {"state", "detail", "reading"},
-     "game": games.GameWatcher.view() or None (the watcher runs on its own thread; this only asks it)}
+     "game": games.GameWatcher.view() or None (the watcher runs on its own thread; this only asks it),
+     "drives": the drives in the order every screen shows them, the main one first (drives.arrange)}
 Each sample also goes into `recent` (the last 10 minutes, in memory, for the Overview's graphs), into
 `hardware` (min / max of every sensor and the GPU's slowdown reasons, in memory, for the Hardware screen)
 and, if there is a recorder, into the history database (store.py; the only file written, once a minute),
@@ -15,11 +16,11 @@ import threading
 import time
 
 from . import gpu as gpu_mod
-from . import games, hardware, store
+from . import drives, games, hardware, store
 from .winperf import pick_adapter
 
 RETRY_SECS = 10.0  # before trying NVML again after it failed or stopped answering
-SLOW_SECS = 30.0   # adapters and drive space: they rarely change
+SLOW_SECS = 30.0   # adapters, drive space and which drives there are: they rarely change
 LINK_SECS = 10.0   # the GPU's PCIe link
 
 
@@ -83,7 +84,8 @@ class WindowsReader:
         self._kinds = []
         self._boot = None
         self._machine = None
-        self._disk_count = None
+        self._disks = None  # {drive number: its letters}, as last seen
+        self.facts = {}     # {drive number: what it says about itself} (drives.py); stays out of the snapshot
 
     def step(self, t):
         if self.source is None:
@@ -92,9 +94,15 @@ class WindowsReader:
             self._boot = self.source.boot_time()
             self._machine = self.source.machine()
         c = self.source.counters()
-        if self._disk_count is not None and len(c["disks"]) != self._disk_count:
+        disks = {n: d["letters"] for n, d in c["disks"].items()}
+        if self._disks is not None and set(disks) != set(self._disks):
             self.source.rebuild()  # a drive came or went
-        self._disk_count = len(c["disks"])
+        if disks != self._disks or t >= self._slow_due:
+            try:
+                self.facts = self.source.facts(disks)
+            except Exception:
+                self.facts = {}  # every drive is still shown, under its number
+        self._disks = disks
         if t >= self._slow_due:
             self._slow_due = t + SLOW_SECS
             adapter = pick_adapter(self.source.adapters())
@@ -152,8 +160,9 @@ class Readers:
     (the "sensors" setting; set_sensors() switches it while running)."""
 
     def __init__(self, gpu=None, windows=None, switch=None, interval=1.0, clock=time.time, recorder=None,
-                 sensors_on=True):
-        """recorder: a store.Recorder that keeps per-minute history, or None (nothing written)."""
+                 sensors_on=True, register=None):
+        """recorder: a store.Recorder that keeps per-minute history, or None (nothing written).
+        register: a drives.Register that knows the drives again after a restart, or None (only for this run)."""
         if windows is None:
             from .winperf import WindowsSource  # the real one; tests pass a fake
             windows = WindowsReader(WindowsSource)
@@ -168,6 +177,7 @@ class Readers:
         self.sensors_on = bool(sensors_on)
         self.alerts = None  # an alerts.Alerts, set by the core
         self.games = None  # a games.GameWatcher, set by the core (step 7)
+        self.names = drives.Names(register)
         self.recent = store.Recent()
         self.hardware = hardware.Tracker(clock=clock)
         self.lock = threading.Lock()
@@ -228,6 +238,10 @@ class Readers:
             except Exception as e:
                 game = {"state": "error", "detail": f"{type(e).__name__}: {e}", "play": None}
         snap = {"t": t, "gpu": self.gpu.data(), "windows": self.windows.data(), "sensors": sensors, "game": game}
+        try:
+            self.names.apply(snap, getattr(self.windows, "facts", None))
+        except Exception:
+            pass  # drives.listed() still lists them all
         with self.lock:
             self._snapshot = snap
         try:
@@ -275,7 +289,7 @@ def demo_snapshot(t, playing=False):
                            "pcie_max": [4, 16], "fans": 2, "link": [4, 16], "fan_speeds": [[38, 1210], [38, 1190]],
                        "integrated": False, "maker": "NVIDIA", "notes": [], "index": 0},
             "error": None}
-    return {
+    snap = {
         "t": t, "demo": True,
         "gpu": dict(card, all=[dict(card, id="0000:01:00.0")], game=None),
         "windows": {"latest": {
@@ -283,8 +297,8 @@ def demo_snapshot(t, playing=False):
             "memory": {"total": 64 * gb, "available": 50 * gb, "used": 14 * gb, "cached": 9 * gb,
                        "commit": 20 * gb, "commit_limit": 72 * gb, "pagefile_pct": 3.0},
             "counts": {"processes": 240, "threads": 3100, "handles": 110000},
-            "disks": {"0": {"letters": ["C:"], "busy": 4.0, "read": 1.5e6, "write": 3.1e5},
-                      "1": {"letters": ["D:"], "busy": 0.0, "read": 0.0, "write": 0.0}},
+            "disks": {"0": {"letters": ["D:"], "busy": 0.0, "read": 0.0, "write": 0.0},  # the main drive isn't Windows' first
+                      "1": {"letters": ["C:"], "busy": 4.0, "read": 1.5e6, "write": 3.1e5}},
             "volumes": {"C:": {"total": 2000e9, "free": 900e9}, "D:": {"total": 4000e9, "free": 2500e9}},
             "net": {"adapter": "demo", "down": 1.9e6, "up": 2.4e5}, "uptime": 7200.0,
             "machine": {"kind": "desktop", "cpu": "Demo CPU"}, "battery": None}, "error": None},
@@ -295,15 +309,18 @@ def demo_snapshot(t, playing=False):
             "temps": [["System", 34.0], ["VRM MOS", 41.0]],
             "fans": [["CPU fan", 1104.0], ["System fan #1", 820.0], ["System fan #2", 0.0]],
             "volts": [["Vcore", 1.1]], "dimms": [[0, 38.0], [2, 39.0]],
-            "drives": {"0": {"temp": 36.0, "age": 1.0, "name": "Demo SSD", "life": 90.0, "hours": 5000.0,
+            "drives": {"1": {"temp": 36.0, "age": 1.0, "name": "Demo SSD", "life": 90.0, "hours": 5000.0,
                              "cycles": 800.0, "written": 20000.0 * gb, "read": 30000.0 * gb,
                              "health": {"status": "Good", "ssd": True, "nvme": False, "raw": {5: 0.0, 196: 0.0}}},
-                       "1": {"temp": 31.0, "age": 30.0, "name": "Demo HDD", "life": None, "hours": 8000.0,
+                       "0": {"temp": 31.0, "age": 30.0, "name": "Demo HDD", "life": None, "hours": 8000.0,
                              "cycles": 1200.0, "written": 6.0e12, "read": 9.0e12,
                              "health": {"status": "Unknown", "ssd": False, "nvme": False,
                                         "raw": {5: 8.0, 197: 0.0, 198: 0.0}}}}}},
         "game": games.demo_view(t, playing),
     }
+    return drives.Names().apply(snap, {
+        0: {"model": "Demo HDD D200", "size": 4000787030016, "ssd": False, "bus": "SATA", "main": False, "ident": "demo 0"},
+        1: {"model": "Demo SSD M500", "size": 2000398934016, "ssd": True, "nvme": True, "bus": "NVMe", "main": True, "ident": "demo 1"}})
 
 
 def demo_hardware(t):
@@ -380,8 +397,11 @@ def describe(snap, sensors_now=None):
                      f"clock {_fmt(cpu['clock'], ' MHz')} (base {_fmt(cpu['base'], ' MHz')})")
         lines.append(f"Memory   {_fmt(mem['used'] / gb, '', 1)} of {_fmt(mem['total'] / gb, ' GB', 1)} in use, "
                      f"cached {_fmt(None if mem['cached'] is None else mem['cached'] / gb, ' GB', 1)}")
-        for n, disk in x["disks"].items():
-            lines.append(f"Drive {n}  ({' '.join(disk['letters']) or 'no letter'}) {_fmt(disk['busy'], ' %')} busy, "
+        for drive in drives.listed(snap):
+            disk = x["disks"].get(drive["n"])
+            if disk is None:
+                continue
+            lines.append(f"{drive['head']}{' · ' + drive['detail'] if drive['detail'] else ''}: {_fmt(disk['busy'], ' %')} busy, "
                          f"read {_fmt(None if disk['read'] is None else disk['read'] / mb, ' MB/s', 1)}, "
                          f"write {_fmt(None if disk['write'] is None else disk['write'] / mb, ' MB/s', 1)}")
         lines.append(f"Network  down {_fmt(None if net['down'] is None else net['down'] / 1024, ' KB/s', 1)}, "
@@ -391,12 +411,13 @@ def describe(snap, sensors_now=None):
     state, detail, reading = sensors_now or (snap["sensors"]["state"], snap["sensors"]["detail"],
                                              snap["sensors"]["reading"])
     if reading:
-        cpu = reading["cpu"]
+        cpu, infos = reading["cpu"], {str(n): d for n, d in reading["drives"].items()}
         lines.append(f"Sensors  CPU package {_fmt(cpu['package'], ' °C')}, hottest core {_fmt(cpu['hottest'], ' °C')}, "
                      f"{_fmt(cpu['power'], ' W', 1)}; board {reading['board'] or '?'} ({reading['chip'] or '?'}), "
                      f"{len(reading['temps'])} temps, {len(reading['fans'])} fans; "
                      f"{len(reading['dimms'])} memory sticks; drives "
-                     + ", ".join(f"{n}: {_fmt(d['temp'], ' °C')}" for n, d in sorted(reading["drives"].items())))
+                     + ", ".join(f"{d['what']}: {_fmt((infos.get(d['n']) or {}).get('temp'), ' °C')}"
+                                 for d in drives.listed(snap) if d["n"] in infos))
     else:
         lines.append(f"Sensors  {state}{': ' + detail if detail else ''}")
     return lines

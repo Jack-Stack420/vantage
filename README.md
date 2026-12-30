@@ -11,10 +11,10 @@ themes). It only reads: it never injects anything into a game, never overclocks,
 [Watch the 30-second video (with sound)](https://youtu.be/i_E2KSm-R0Y)
 
 ## Install
-1. Download **`Vantage-0.19.0-windows.zip`** from the
+1. Download **`Vantage-0.20.0-windows.zip`** from the
    **[Releases page](https://github.com/Jack-Stack420/vantage/releases/latest)**.
 2. Right-click the zip > **Extract All** > **Extract**.
-3. Open the extracted folder, then the `Vantage-0.19.0` folder in it.
+3. Open the extracted folder, then the `Vantage-0.20.0` folder in it.
 4. Double-click **`Vantage.exe`**. Done: no Python, no installer.
 
 **Windows says "Windows protected your PC"?** Click **More info**, then **Run anyway**. Windows shows this because Vantage isn't
@@ -39,6 +39,8 @@ else works right away.
   through it and it never takes the focus. Ctrl+Alt+O shows or hides it.
 - **Hardware**: every sensor with its minimum and maximum, why the GPU is slowing down (heat, power limit, ...), and drive
   health from the drives' own SMART counters.
+- **Drives in order**: the main drive (the one the running Windows is on) first, then the others inside the computer, fastest kind
+  first, then USB drives; the same order and names on every screen. It sorts itself when a drive is added, removed or swapped.
 - **History**: the hottest CPU / GPU temperatures and your gaming time over the last 24 hours, 7 days or 30 days.
 - **Mini panel**: a small always-on-top panel with the key numbers (Ctrl+Alt+M), and CPU / GPU temperatures as tray icons.
 - **Alerts**: a Windows notification when the CPU, GPU, drives or memory pass a limit you set, the GPU throttles itself, or a
@@ -81,15 +83,16 @@ reading a card doesn't give is left out, with the reason on the Hardware screen.
 - The GPU power cap is for NVIDIA cards only, the driver's first one.
 
 ## Good to know
-- **Where to keep it**: move the whole `Vantage-0.19.0` folder anywhere you own, for example to `C:\Apps\Vantage`, but not under
+- **Where to keep it**: move the whole `Vantage-0.20.0` folder anywhere you own, for example to `C:\Apps\Vantage`, but not under
   `C:\Program Files`: Vantage keeps its settings and history in a `data` folder next to itself. Keep `_internal` beside `Vantage.exe`.
 - **Desktop icon**: right-click `Vantage.exe` > Show more options > Send to > Desktop (create shortcut).
-- **Checking the download**: `Get-FileHash .\Vantage-0.19.0-windows.zip` in PowerShell shows the SHA256, which should match the
+- **Checking the download**: `Get-FileHash .\Vantage-0.20.0-windows.zip` in PowerShell shows the SHA256, which should match the
   release page.
 - **Smart App Control** (Windows 11), if it is on, may block programs that aren't code signed, with no "Run anyway". Then run
   Vantage from the source (below).
 - **Updating**: quit the old Vantage first (tray icon > Quit), unpack the new version into a new folder and copy your old `data`
   folder into it. If **Start with Windows** was on, switch it off in the old version first and on again in the new one.
+- **A drive added while Vantage runs** shows up in its place at once; its temperature and health come after a restart of Vantage.
 - **One copy at a time**: two running copies share the sensor reader, and the one that quits stops it for the other.
 
 ## One-time admin setup (temperatures, fans and FPS)
@@ -141,7 +144,7 @@ You don't need this if you use `Vantage.exe`.
    ```powershell
    python -m pip install --user pywebview pywin32 psutil
    ```
-3. Unpack the source zip (`Vantage-0.19.0.zip` on the Releases page) and double-click `Start Vantage.bat`.
+3. Unpack the source zip (`Vantage-0.20.0.zip` on the Releases page) and double-click `Start Vantage.bat`.
 
 ## Using it
 - **Ctrl+Alt+V** shows Vantage (or hides it if it is in front), even in a game. **Ctrl+Alt+O** toggles the overlay,
@@ -151,8 +154,9 @@ You don't need this if you use `Vantage.exe`.
 - **Start with Windows** (Settings, off by default) adds a shortcut to your Startup folder; switching it off removes it.
 - Games: a program started from a game library folder whose window fills the screen. If a game isn't found, add its `.exe` on
   Gaming > Always a game. True exclusive fullscreen covers any overlay; borderless and windowed games don't.
-- Everything Vantage writes stays in its own `data` folder: settings, logs, and `history.db` (each minute's readings for 30
-  days, about 1-2 MB a day, and one row per game played).
+- Everything Vantage writes stays in its own `data` folder: settings, logs, `history.db` (each minute's readings for 30
+  days, about 1-2 MB a day, and one row per game played), and `drives.json` (which drive is which, as scrambled codes without any serial
+  number, so each keeps its own history).
 - In PowerShell, in Vantage's folder, `.\Vantage.exe --selftest | Out-Host` (from the source: `python vantage.py --selftest`)
   opens the window, checks every screen and closes; it changes nothing.
 - `.\Vantage.exe --cost [seconds] | Out-Host` (from the source: `python vantage.py --cost [seconds]`; default 60) reports how much CPU and memory the running Vantage itself uses, by part.

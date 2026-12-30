@@ -22,7 +22,7 @@ import sqlite3
 import threading
 import time
 
-from . import DATA
+from . import DATA, drives
 
 PATH = os.path.join(DATA, "history.db")
 SCHEMA = 2  # 2: the session table (step 7); a version-1 file just gains it
@@ -58,7 +58,7 @@ def extract(snap):
     """{metric: number} from one snapshot. Metric names: cpu.load, cpu.temp (package), cpu.hottest,
     cpu.power, cpu.clock (MHz), gpu.load, gpu.temp, gpu.power (W), gpu.clock, gpu.vram (bytes), gpu.fan (%),
     ram.used (bytes), net.down / net.up (bytes/s), disk.N.busy (%), disk.N.read / disk.N.write (bytes/s),
-    disk.N.temp, dimm.N.temp, board.<name> (°C), fan.<name> (rpm), and during a game game.fps,
+    disk.N.temp (N: the drive's own number, drives.Register), dimm.N.temp, board.<name> (°C), fan.<name> (rpm), and during a game game.fps,
     game.frame_ms and game.frame_p99 (that second's). The other graphics cards are gpu2.load, ... gpu4.*; while a game draws with
     one of them, gamegpu.temp and gamegpu.power are that card's. A value not read is left out."""
     out = {}
@@ -89,17 +89,19 @@ def extract(snap):
         put("ram.used", w["memory"].get("used"))
         put("net.down", w["net"].get("down"))
         put("net.up", w["net"].get("up"))
-        for n, d in (w.get("disks") or {}).items():
+        for drive in drives.listed(snap):
+            d = (w.get("disks") or {}).get(drive["n"]) or {}
             for key in ("busy", "read", "write"):
-                put(f"disk.{n}.{key}", d.get(key))
+                put(f"disk.{drive['key']}.{key}", d.get(key))
     r = (snap.get("sensors") or {}).get("reading")
     if r:
         cpu = r.get("cpu") or {}
         put("cpu.temp", cpu.get("package"))
         put("cpu.hottest", cpu.get("hottest"))
         put("cpu.power", cpu.get("power"))
-        for n, d in (r.get("drives") or {}).items():
-            put(f"disk.{n}.temp", d.get("temp"))
+        infos = {str(n): d for n, d in (r.get("drives") or {}).items()}
+        for drive in drives.listed(snap):
+            put(f"disk.{drive['key']}.temp", (infos.get(drive["n"]) or {}).get("temp"))
         for slot, temp in r.get("dimms") or []:
             put(f"dimm.{slot}.temp", temp)
         for name, value in r.get("temps") or []:

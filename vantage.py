@@ -97,7 +97,7 @@ def main(argv):
     values = settings.load()
     tray = Tray(theme=settings.clean(values)["theme"])
     tray.start()
-    from vantage import startup, store
+    from vantage import drives, startup, store
     switch = SensorSwitch()  # off until Readers.start() switches it on (if the "sensors" setting is on)
     try:
         days = max(1, int(values.get("history_days", store.DAYS)))
@@ -112,7 +112,8 @@ def main(argv):
 
     def make_games(settings_fn, readings_fn):
         return GameWatcher(store=recorder.store, settings=settings_fn, readings=readings_fn)
-    Core(tray=tray, readers=Readers(switch=switch, recorder=recorder, sensors_on=sensors_on),
+    Core(tray=tray, readers=Readers(switch=switch, recorder=recorder, sensors_on=sensors_on,
+                                    register=drives.Register(drives.PATH)),
          make_mini=MiniPanel, make_games=make_games, make_overlay=Overlay,
          power=Power(), icon_places=startup.icon_places(), server=server,
          first_ui=UiProcess(proc=window) if window else None).run(show="--tray" not in argv)

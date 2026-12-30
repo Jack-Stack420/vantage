@@ -61,7 +61,7 @@ def full_snapshot(t=5000.0):
     r = fake_readers()
     snap = r.step(t)
     snap["sensors"] = {"state": "on", "detail": "", "reading": sensors.parse(s2.sample_file(t))}
-    return snap
+    return r.names.apply(snap)  # the drives' list again, now with the sensor reader's
 
 
 # ------------------------------------------------------------------ extract and Recent

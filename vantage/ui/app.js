@@ -569,13 +569,16 @@ function renderOverview() {
 
   // Drives
   if (w) {
-    const html = Object.entries(w.disks).map(([n, d]) => {
+    // In the core's order (an object's number keys would always come by number). Without it: an older core still runs.
+    const listed = snap.drives || Object.entries(w.disks).map(([n, d]) => ({ n, head: d.letters.join(" ") || `Drive ${n}`, detail: "", raw: "" }));
+    const html = listed.filter((a) => w.disks[a.n]).map((a) => {
+      const n = a.n, d = w.disks[n];
       const info = r && r.drives ? r.drives[n] : null;
       let total = 0, free = 0;
       for (const letter of d.letters) { const v = w.volumes[letter]; if (v) { total += v.total; free += v.free; } }
       const used = total ? (total - free) / total * 100 : null;
       const temp = info && num(info.temp) ? `<span class="${heat(info.temp, 50, 60)}">${tempTxt(info.temp)}</span> · ` : "";
-      return `<div class="drive"><div class="top"><b>${esc(d.letters.join(" ") || "No letter")} <span>${esc((info && info.name) || `Drive ${n}`)}</span></b>
+      return `<div class="drive"${a.raw ? ` title="${esc(`Reported as: ${a.raw}`)}"` : ""}><div class="top"><b>${esc(a.head)}${a.detail ? `<small>${esc(a.detail)}</small>` : ""}</b>
         <span>${total ? `${fx((total - free) / 1e9)} of ${fx(total / 1e9)} GB` : ""}</span></div>
         <div class="bar"><b style="width:${num(used) ? used.toFixed(1) : 0}%"></b></div>
         <div class="meta"><span>${temp}${fx(d.busy)} % busy</span><span>read ${mbs(d.read)} MB/s · write ${mbs(d.write)} MB/s</span></div></div>`;
@@ -1048,7 +1051,7 @@ function renderHardware() {
   document.querySelectorAll("#hw-filter button").forEach((b) => { b.hidden = b.dataset.v !== "all" && b.dataset.v !== HW.filter && v.rows.length > 0 && !v.rows.some((r) => part(r) === b.dataset.v); });
   const sensorWhy = (SENSOR_TEXT[v.sensors.state] || ["", v.sensors.state])[1];
   const table = [];  // [the row without its numbers, [class, html] of its three number cells]
-  let group = null;
+  let group = null, drive = null;
   for (const r of rows) {
     if (r.group !== group) {
       group = r.group;
@@ -1056,10 +1059,15 @@ function renderHardware() {
       const sub = card ? card.title : group === "CPU" && pc && pc.cpu ? pc.cpu : group === "Board" && LIVE.snap && LIVE.snap.sensors.reading ? LIVE.snap.sensors.reading.chip : "";
       table.push([`<tr class="group${group === HW.mark ? " mark" : ""}" data-head="${esc(group)}"><td colspan="4">${esc(group)}${sub ? `<small>${esc(sub)}</small>` : ""}</td></tr>`, []]);
     }
+    if (r.drive && r.id.split(".")[0] !== drive) {  // a drive's name once, above its rows
+      drive = r.id.split(".")[0];
+      const [head, detail, raw] = r.drive;
+      table.push([`<tr class="sub" data-drive="${esc(drive)}"${raw ? ` title="${esc(`Reported as: ${raw}`)}"` : ""}><td colspan="4">${esc(head)}${detail ? `<small>${esc(detail)}</small>` : ""}</td></tr>`, []]);
+    }
     const isT = r.unit === "°C", shownV = (x) => val(isT ? tconv(x) : x, r.digits);
     const u = `<span class="u">${esc(isT ? tunit() : r.unit)}</span>`;
     const now = num(r.value) ? `${shownV(r.value)}${u}` : "—";
-    table.push([`<tr data-group="${esc(r.group)}"><td>${esc(r.name)}</td>`, [[num(r.value) ? heatOf(r, r.value) : "gone", now],
+    table.push([`<tr data-group="${esc(r.group)}"><td>${esc(r.short || r.name)}</td>`, [[num(r.value) ? heatOf(r, r.value) : "gone", now],
       ["lo", num(r.min) ? shownV(r.min) + u : "—"], [`hi ${heatOf(r, r.max)}`, num(r.max) ? shownV(r.max) + u : "—"]]]);
   }
   if (!table.length) table.push([`<tr><td colspan="4" class="empty">${v.rows.length ? "No sensors in this group" : "Waiting for readings"}</td></tr>`, []]);
@@ -1092,7 +1100,7 @@ function renderHardware() {
   putMoved($("hw-drives"), v.drives.length ? v.drives.map((d) => {
     const old = num(d.age) && d.age > 90 ? `<small>SMART read ${ago(d.age)} ago</small>` : "";
     const life = num(d.life) ? `<div class="life"><span>Life left</span><div class="bar"><b class="${d.life <= 10 ? "bad" : d.life <= 30 ? "warn" : "ok"}" style="width:${d.life}%"></b></div><span>${d.life.toFixed(0)} %</span></div>` : "";
-    return `<div class="disk"><div class="top"><b>${esc(d.letters.join(" ") || `Drive ${d.n}`)}<span>${esc(d.title)}${d.kind ? ` · ${esc(d.kind)}` : ""}</span></b>${old}</div>
+    return `<div class="disk"${d.raw ? ` title="${esc(`Reported as: ${d.raw}`)}"` : ""}><div class="top"><b>${esc(d.head || d.letters.join(" ") || `Drive ${d.n}`)}${d.detail ? `<small>${esc(d.detail)}</small>` : ""}</b>${old}</div>
       <div class="verdict ${esc(d.level)}">${verdictHtml(d.level, d.headline)}</div><p class="why-text">${esc(unitText(d.text))}</p>${life}
       <div class="rows">${d.facts.map(([k, x]) => `<div class="row"><span class="k">${esc(k)}</span><span class="v">${esc(unitText(x))}</span></div>`).join("")}</div></div>`;
   }).join("") : '<div class="empty"><b>No drives found</b></div>');
@@ -1391,14 +1399,16 @@ function vantageSelfTest() {
     && week.tag === "7 days · 2 h 53 min played" && month.bars === 15 && month.drawn === "1" && HI.range === "24h",
     `history ranges: 7 days ${week.bars} bars, "${week.tag}", ${week.rows.join(" | ")}; 30 days ${month.bars} bars`);
   show("hardware", false);
-  const hwRows = document.querySelectorAll("#hw-rows tr:not(.group)").length, hwGroups = document.querySelectorAll("#hw-rows tr.group").length;
-  const withMinMax = Array.from(document.querySelectorAll("#hw-rows tr:not(.group)")).filter((tr) => tr.cells[2].textContent !== "—" && tr.cells[3].textContent !== "—").length;
+  const hwRows = document.querySelectorAll("#hw-rows tr:not(.group):not(.sub)").length, hwGroups = document.querySelectorAll("#hw-rows tr.group").length;
+  const withMinMax = Array.from(document.querySelectorAll("#hw-rows tr:not(.group):not(.sub)")).filter((tr) => tr.cells[2].textContent !== "—" && tr.cells[3].textContent !== "—").length;
   check(hwRows >= 30 && hwGroups === 5 && withMinMax === hwRows, `hardware: ${hwRows} sensor rows in ${hwGroups} groups (5 expected), ${withMinMax} with min / max`);
   check(HW.view && HW.view.rows.some((r) => num(r.min) && num(r.max) && r.max > r.min), "hardware: min and max differ where the reading moved");
   check(shown("hw-why-head").includes("power limit") && document.querySelectorAll("#hw-why-facts .row").length >= 4,
     `hardware GPU: "${shown("hw-why-head")}", ${document.querySelectorAll("#hw-why-facts .row").length} facts`);
   check(document.querySelectorAll("#hw-slowdown .s").length === 9, `hardware slowdown shares: ${document.querySelectorAll("#hw-slowdown .s").length} reasons (9 expected)`);
   const disks = Array.from(document.querySelectorAll("#hw-drives .disk .verdict")).map((x) => x.textContent.trim());
+  const heads = (sel) => Array.from(document.querySelectorAll(sel)).map((x) => x.firstChild.textContent).join(" | "), wanted = "Main drive (C:) · SSD | Second drive (D:) · Hard drive";
+  check(heads("#drives .top b") === wanted && heads("#hw-drives .top b") === wanted && heads("#hw-rows tr.sub td") === wanted, `drives in order: ${heads("#drives .top b")}`);
   check(disks.length === 2 && disks[0] === "Healthy" && disks[1] === "Keep an eye on it", `hardware drives: ${disks.join(" / ")}`);
   check(shown("hw-live").includes("Self-test numbers"), `hardware live badge: "${shown("hw-live")}"`);
   document.querySelector('#hw-filter button[data-v="GPU"]').click();

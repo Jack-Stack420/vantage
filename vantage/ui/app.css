@@ -239,7 +239,9 @@ i.key { display: inline-block; width: 10px; height: 3px; border-radius: min(2px,
 .drive:last-child { border-bottom: 0; }
 .drive .top { display: flex; justify-content: space-between; gap: 10px; }
 .drive .top b { font-weight: 600; }
-.drive .top span { color: var(--dim); font-variant-numeric: tabular-nums; }
+.drive .top span { color: var(--dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.drive .top b, .disk .top b { min-width: 0; overflow-wrap: anywhere; }
+.drive .top b small, .disk .top b small { display: block; color: var(--dim); font-size: 12px; font-weight: 500; margin-top: 2px; }
 .drive .meta { display: flex; justify-content: space-between; gap: 10px; color: var(--mute); font-size: 12px;
   margin-top: 6px; font-variant-numeric: tabular-nums; }
 .legend b { color: var(--text); font-weight: 600; margin-left: 4px; font-variant-numeric: tabular-nums; }
@@ -365,6 +367,8 @@ table.sensors td.gone { color: var(--mute); }
 table.sensors tr.group td { padding: 16px 0 7px; color: var(--accent-text); font-size: 11.5px; font-weight: 650;
   letter-spacing: calc(var(--lbl-track) * 8 / 9); text-transform: var(--lbl-case); border-bottom: var(--border-w) solid var(--line2); text-align: left; }
 table.sensors tr.group:first-child td { padding-top: 4px; }
+table.sensors tr.sub td { padding: 12px 0 6px; font-weight: 600; text-align: left; white-space: normal; }
+table.sensors tr.sub td small { display: block; color: var(--dim); font-size: 12px; font-weight: 500; margin-top: 2px; overflow-wrap: anywhere; }
 table.sensors tr.group td small { color: var(--mute); text-transform: none; letter-spacing: 0; font-weight: 500; margin-left: 8px; }
 table.sensors td .u { color: var(--mute); font-size: 11.5px; margin-left: 3px; }
 .verdict { display: flex; align-items: center; gap: 10px; font: 650 19px/1.25 var(--font-head); margin-bottom: 8px; }
@@ -393,10 +397,9 @@ table.sensors td .u { color: var(--mute); font-size: 11.5px; margin-left: 3px; }
 .disk { padding: 12px 0; border-bottom: var(--border-w) solid var(--line); }
 .disk:first-child { padding-top: 0; }
 .disk:last-child { border-bottom: 0; padding-bottom: 0; }
-.disk .top { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.disk .top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 10px; }
 .disk .top b { font-weight: 600; }
-.disk .top b span { color: var(--dim); font-weight: 500; margin-left: 6px; }
-.disk .top small { color: var(--mute); }
+.disk .top > small { color: var(--mute); white-space: nowrap; }
 .disk .verdict { font-size: 15px; margin: 8px 0 4px; }
 .disk .verdict .dot { width: 8px; height: 8px; }
 .disk .why-text { margin-bottom: 6px; }

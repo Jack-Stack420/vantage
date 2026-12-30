@@ -2,7 +2,8 @@
 kernel32 / psapi call each. Nothing is installed and nothing is changed. (From an earlier monitor,
 trimmed: no WMI. Of other programs only their name and memory: top_memory().)
 
-No IP addresses, serial numbers, command lines or window titles are read.
+No IP addresses, command lines or window titles are read. A drive's serial number is used only to tell drives apart (as a hash:
+drives.py); it is never shown, written or sent.
 All sizes are bytes, all rates bytes per second.
 """
 import ctypes
@@ -113,6 +114,93 @@ def machine_from(role, cpu):
     """{"kind": "laptop" | "desktop" | None (Windows doesn't say), "cpu": its name or None}"""
     cpu = " ".join(re.sub(r"\((?:R|TM)\)|\bCPU\b(?= @)", "", str(cpu or ""), flags=re.I).split())
     return {"kind": "laptop" if role in LAPTOP else "desktop" if role in DESKTOP else None, "cpu": cpu[:60] or None}
+
+
+# ---- what a drive says about itself (drives.py makes its name and place from it). Everything is asked with no access rights at
+# all, so without admin, and Windows answers from what it already knows: no drive is woken up.
+QUERY_PROPERTY, GET_GEOMETRY_EX, VOLUME_EXTENTS = 0x2D1400, 0x700A0, 0x560000
+BUSES = {3: "ATA", 4: "FireWire", 7: "USB", 8: "RAID", 10: "SAS", 11: "SATA", 12: "SD card", 13: "eMMC", 14: "Virtual", 15: "Virtual",
+         17: "NVMe"}
+EXTERNAL = (4, 7, 12, 15)  # 15: a disk image opened in Windows
+
+
+def _kernel():
+    k = ctypes.WinDLL("kernel32")
+    k.CreateFileW.restype = wintypes.HANDLE
+    k.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+    k.CloseHandle.argtypes = [wintypes.HANDLE]
+    k.DeviceIoControl.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD,
+                                  ctypes.c_void_p, ctypes.c_void_p]
+    return k
+
+
+def ask_device(path, questions):
+    """[the answer's bytes, b"" if it doesn't answer] for each (code, request, size), or None if the device can't be opened. Read
+    only: it is opened with no access, so nothing can be written."""
+    k = _kernel()
+    handle = k.CreateFileW(path, 0, 3, None, 3, 0, None)  # share read and write, open existing
+    if handle in (None, wintypes.HANDLE(-1).value):
+        return None
+    try:
+        answers = []
+        for code, request, size in questions:
+            out, got = ctypes.create_string_buffer(size), wintypes.DWORD()
+            ok = k.DeviceIoControl(handle, code, request, len(request or b""), out, size, ctypes.byref(got), None)
+            answers.append(out.raw[:got.value] if ok else b"")
+        return answers
+    finally:
+        k.CloseHandle(handle)
+
+
+def device_descriptor(data):
+    """{"model", "serial", "bus", "removable"} from a STORAGE_DEVICE_DESCRIPTOR's bytes."""
+    def text(offset):
+        return data[offset:].split(b"\0")[0].decode("ascii", "replace").strip() if 36 <= offset < len(data) else ""
+    _, _, _, _, removable, _, vendor, product, _, serial, bus = struct.unpack_from("<IIBBBBIIIII", data)
+    maker, model = text(vendor), text(product)
+    if maker and maker not in ("ATA", "NVMe") and not model.lower().startswith(maker.lower()):
+        model = f"{maker} {model}".strip()
+    return {"model": model, "serial": text(serial), "bus": bus, "removable": bool(removable)}
+
+
+def drive_facts(number, ask=ask_device):
+    """One physical drive's facts for drives.py ("main" is added by WindowsSource.facts), or None if it doesn't answer."""
+    answers = ask(rf"\\.\PhysicalDrive{int(number)}", [
+        (QUERY_PROPERTY, struct.pack("<III", 0, 0, 0), 1024),  # what it is
+        (QUERY_PROPERTY, struct.pack("<III", 7, 0, 0), 12),    # whether it loses time moving a head
+        (GET_GEOMETRY_EX, None, 256)])
+    if not answers or len(answers[0]) < 36:
+        return None
+    d, seek, geometry = device_descriptor(answers[0]), answers[1], answers[2]
+    size = struct.unpack_from("<q", geometry, 24)[0] if len(geometry) >= 32 else None
+    nvme, external = d["bus"] == 17, d["bus"] in EXTERNAL or d["removable"]
+    ssd = True if nvme or d["bus"] == 13 else not seek[8] if len(seek) >= 9 else None
+    if external and (d["removable"] or ssd is False):
+        ssd = None  # sticks and cards, and USB cases that don't pass it on
+    return {"model": d["model"], "size": size, "ssd": ssd, "nvme": nvme, "bus": BUSES.get(d["bus"], ""), "external": external,
+            "ident": f"{d['serial']}|{d['model']}|{size}"}
+
+
+def windows_volume():
+    """(the volume the running Windows is on, as a device path; its drive letter "C:" or ""). Asked from Windows."""
+    k, text = ctypes.WinDLL("kernel32"), ctypes.create_unicode_buffer(300)
+    if not k.GetSystemWindowsDirectoryW(text, 300) or not k.GetVolumePathNameW(text.value, text, 300):
+        return None, ""
+    place = text.value
+    letter = place[:2].upper() if re.match(r"[A-Za-z]:", place) else ""
+    if not k.GetVolumeNameForVolumeMountPointW(place, text, 300):
+        return (rf"\\.\{letter}" if letter else None), letter
+    return text.value.rstrip("\\"), letter
+
+
+def main_drive(letters, volume=windows_volume, ask=ask_device):
+    """The number of the physical drive the running Windows is on, or None if Windows doesn't say. A copy of Windows on another drive
+    isn't running, so it doesn't count. letters: {drive number: its letters}, for when the volume itself doesn't answer."""
+    path, letter = volume()
+    answer = (ask(path, [(VOLUME_EXTENTS, None, 1024)]) or [b""])[0] if path else b""
+    if len(answer) >= 12 and struct.unpack_from("<I", answer)[0]:
+        return struct.unpack_from("<I", answer, 8)[0]  # the first piece's drive, where a volume spans several
+    return next((n for n, has in letters.items() if letter and letter in has), None)
 
 
 def pick_adapter(stats):
@@ -264,6 +352,17 @@ class WindowsSource:
 
     def boot_time(self):
         return psutil.boot_time()
+
+    def facts(self, letters):
+        """{drive number: drive_facts(), "main" and "letters"} for {drive number: its letters}. A drive that doesn't answer has only
+        the last two; one that fails doesn't take the others with it."""
+        def safe(ask, *args):
+            try:
+                return ask(*args)
+            except Exception:
+                return None
+        main = safe(main_drive, letters)
+        return {n: dict(safe(drive_facts, n) or {}, main=n == main, letters=has) for n, has in letters.items()}
 
     # ---- once
     def cores(self):

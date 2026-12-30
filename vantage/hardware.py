@@ -15,6 +15,8 @@ Everything returned is plain data (dicts, lists, strings, numbers) for the link 
 import threading
 import time
 
+from . import drives
+
 GB = 1024 ** 3
 MAX_ROWS = 300  # a runaway sensor list can't grow the tracker without end
 GROUPS = ("CPU", "GPU", "Memory", "Board", "Drives")
@@ -45,12 +47,6 @@ def _row(group, key, name, value, unit, digits=0, heat=None):
     return row
 
 
-def _drive_label(n, disk, info):
-    letters = " ".join((disk or {}).get("letters") or [])
-    name = (info or {}).get("name") or ""
-    return letters or name or f"Drive {n}"
-
-
 def _gpu_group(i):
     return "GPU" if i == 0 else f"GPU {i + 1}"
 
@@ -77,8 +73,8 @@ def _gpu_rows(out, group, g, gd):
 
 
 def rows(snap):
-    """Every sensor in the snapshot: [{"id", "group", "name", "value", "unit", "digits", ("warm", "hot")}].
-    A sensor that wasn't read this second has value None."""
+    """Every sensor in the snapshot: [{"id", "group", "name", "value", "unit", "digits", ("warm", "hot")}], a drive's
+    also with "drive" (its lines of text) and "short" (the name without the drive's). A sensor that wasn't read this second has value None."""
     out = []
     if not isinstance(snap, dict):
         return out
@@ -132,16 +128,20 @@ def rows(snap):
     # Drives
     disks = (w or {}).get("disks") or {}
     infos = {str(k): v for k, v in ((r or {}).get("drives") or {}).items()}
-    for n in sorted(set(disks) | set(infos), key=lambda k: int(k) if str(k).isdigit() else 99):
-        disk, info = disks.get(n), infos.get(n)
-        label = _drive_label(n, disk, info)
+    for drive in drives.listed(snap):
+        disk, info = disks.get(drive["n"]), infos.get(drive["n"])
+
+        def row(key, what, value, unit, digits=0, heat=None):  # the table shows the drive once, above its rows
+            out.append(dict(_row("Drives", f"{drive['key']}.{key}", f"{drive['what']} {what}",
+                                 value, unit, digits, heat),
+                            drive=[drive["head"], drive["detail"], drive["raw"]], short=what.capitalize()))
         if info is not None:
-            out.append(_row("Drives", f"{n}.temp", f"{label} temperature", info.get("temp"), "°C", heat=DRIVE_HEAT))
+            row("temp", "temperature", info.get("temp"), "°C", heat=DRIVE_HEAT)
         if disk is not None:
-            out.append(_row("Drives", f"{n}.busy", f"{label} busy", disk.get("busy"), "%"))
-            for key, word in (("read", "read"), ("write", "write")):
-                v = _num(disk.get(key))
-                out.append(_row("Drives", f"{n}.{key}", f"{label} {word}", None if v is None else v / 1e6, "MB/s", 1))
+            row("busy", "busy", disk.get("busy"), "%")
+            for what in ("read", "write"):
+                v = _num(disk.get(what))
+                row(what, what, None if v is None else v / 1e6, "MB/s", 1)
     return out
 
 
@@ -157,7 +157,8 @@ class Tracker:
 
     def _reset(self, t):
         self.since = t
-        self.seen = {}        # id -> row with "min", "max" (insertion order = screen order)
+        self.seen = {}        # id -> row with "min", "max" (insertion order = screen order, except the drives')
+        self.places = {}      # "Drives/<key>" -> its place among the drives there now
         self.gpu_samples = 0  # seconds with a GPU reading
         self.reasons = {}     # bit -> seconds it was on
 
@@ -165,7 +166,9 @@ class Tracker:
         """One snapshot (the readers thread, once a second)."""
         t = snap.get("t") if isinstance(snap, dict) else None
         found = rows(snap)
+        places = {f"Drives/{drive['key']}": i for i, drive in enumerate(drives.listed(snap))}
         with self.lock:
+            self.places = places or self.places
             self.snap = snap
             if self.since is None:
                 self.since = t
@@ -177,7 +180,7 @@ class Tracker:
                     if len(self.seen) >= MAX_ROWS:
                         continue
                     old = self.seen[row["id"]] = dict(row, min=None, max=None)
-                old["value"] = row["value"]
+                old.update(row)  # a drive's name changes with its place; min / max stay with it
                 v = row["value"]
                 if v is not None:
                     old["min"] = v if old["min"] is None else min(old["min"], v)
@@ -199,10 +202,12 @@ class Tracker:
         """Everything the Hardware screen shows, plain data."""
         with self.lock:
             snap = self.snap
-            table = [dict(row) for row in self.seen.values() if row["min"] is not None]
+            table = [dict(row) for row in self.seen.values() if row["min"] is not None
+                     and (row["group"] != "Drives" or row["id"].split(".")[0] in self.places)]  # an unplugged drive's wait for it
+            places = dict(self.places)
             # Rows grouped in screen order; within a group, the order they first came in
             order = {name: i for i, name in enumerate(GROUPS)}
-            table.sort(key=lambda row: (order.get(row["group"].split(" ")[0], len(GROUPS)), row["group"]))
+            table.sort(key=lambda row: (order.get(row["group"].split(" ")[0], len(GROUPS)), row["group"], places.get(row["id"].split(".")[0], 0)))
             samples, counts, since = self.gpu_samples, dict(self.reasons), self.since
         shares = [{"name": name, "level": level, "share": counts.get(bit, 0) / samples}
                   for bit, name, level in REASON_ORDER if samples]
@@ -388,22 +393,19 @@ def verdict(info, sensors_on=True):
 
 
 def drive_health(snap):
-    """[{"n", "title", "letters", "kind", "level", "headline", "text", "life", "used", "age", "facts"}],
-    one per drive Windows or the sensor reader knows, by drive number."""
+    """[{"n", "key", "head", "detail", "raw", "letters", "level", "headline", "text", "life", "used", "age", "facts"}],
+    one per drive Windows or the sensor reader knows, in drives.arrange()'s order and with its names."""
     if not isinstance(snap, dict):
         return []
     w = (snap.get("windows") or {}).get("latest") or {}
     sensors = snap.get("sensors") or {}
     r = sensors.get("reading") or {}
-    disks = w.get("disks") or {}
     volumes = w.get("volumes") or {}
     infos = {str(k): v for k, v in (r.get("drives") or {}).items()}
     out = []
-    for n in sorted(set(map(str, disks)) | set(infos), key=lambda k: int(k) if k.isdigit() else 99):
-        disk, info = disks.get(n) or {}, infos.get(n)
-        letters = list(disk.get("letters") or [])
+    for drive in drives.listed(snap):
+        info, letters = infos.get(drive["n"]), drive["letters"]
         health = (info or {}).get("health") or {}
-        kind = "" if not health else ("NVMe SSD" if health.get("nvme") else "SSD" if health.get("ssd") else "Hard disk")
         level, headline, text = verdict(info, sensors.get("state") == "on")
         total = sum((volumes.get(x) or {}).get("total") or 0 for x in letters)
         free = sum((volumes.get(x) or {}).get("free") or 0 for x in letters)
@@ -431,7 +433,9 @@ def drive_health(snap):
                     facts.append([label, f"{v:,}"])
         if total:
             facts.append(["Space used", f"{(total - free) / 1e9:,.0f} of {total / 1e9:,.0f} GB"])
-        out.append({"n": n, "title": (info or {}).get("name") or f"Drive {n}", "letters": letters, "kind": kind,
+        if drive["bus"]:
+            facts.append(["Connected by", drive["bus"]])
+        out.append({"n": drive["n"], "key": drive["key"], "head": drive["head"], "detail": drive["detail"], "raw": drive["raw"], "letters": letters,
                     "level": level, "headline": headline, "text": text, "life": _num((info or {}).get("life")),
                     "used": (total - free) / total * 100 if total else None,
                     "age": _num((info or {}).get("age")), "facts": facts})

@@ -18,6 +18,8 @@ view() is plain data for the link: {"on", "active": [...], "log": [newest first]
 import threading
 import time
 
+from . import drives
+
 MARGIN = 3          # °C or % under the limit before an active alert ends
 REPEAT_SECS = 600   # one notification per alert per 10 minutes at most
 SPIN_SECS = 30      # a board fan must have spun this long before a stop counts
@@ -106,16 +108,13 @@ class Alerts:
                 checks.append((f"gpu:{n}", _num((card.get("latest") or {}).get("temp")), lim, f"GPU {n} is hot",
                                lambda x, lim, n=n: f"GPU {n} at {temp_text(x, unit)} (your limit {temp_text(lim, unit)})"))
             lim = v.get("alert_drive_temp")
-            disks = w.get("disks") or {}
-            drives = (r or {}).get("drives") or {}
-            for n, info in sorted(drives.items(), key=lambda kv: str(kv[0])):
-                info = info or {}
+            infos = {str(n): d for n, d in ((r or {}).get("drives") or {}).items()}
+            for drive in drives.listed(snap):  # by its own key: an alert stays with its drive when the order changes
+                info = infos.get(drive["n"]) or {}
                 age = _num(info.get("age"))
                 temp = _num(info.get("temp")) if age is None or age <= DRIVE_STALE else None
-                letters = " ".join((disks.get(str(n)) or {}).get("letters") or [])
-                label = letters or str(info.get("name") or "")[:40] or f"Drive {n}"
-                checks.append((f"drive:{n}", temp, lim, f"Drive {label} is hot",
-                               lambda x, lim, label=label: f"{label} at {temp_text(x, unit)} "
+                checks.append((f"drive:{drive['key']}", temp, lim, f"{drive['what']} is hot",
+                               lambda x, lim, label=drive["name"]: f"{label} at {temp_text(x, unit)} "
                                                             f"(your limit {temp_text(lim, unit)})"))
             mem = w.get("memory") or {}
             total, used = _num(mem.get("total")), _num(mem.get("used"))
@@ -131,6 +130,8 @@ class Alerts:
                                           + (f" ({', '.join(names)})" if names else "")
                                           + ". Check its cooling and power cables."))
 
+            here = {c[0] for c in checks}
+            checks += [(key, None, None, "", None) for key in self.state if key.startswith("drive:") and key not in here]  # unplugged
             for key, value, limit, title, text in checks:
                 entry = self._level(key, value, limit, t, hold, title, text)
                 if entry:
