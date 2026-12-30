@@ -8,6 +8,7 @@ Within a kind they go by drive letter. Nothing depends on Windows' disk numbers,
 can change at any start.
 
 - arrange(): the list, from what the readers know. Plain logic: nothing is asked here.
+- space(): how full a drive is, in words, for every place that shows it. Only its volumes with a letter can be asked.
 - Register: which drive is which. Each gets a number of its own ("key") that stays with it: its history ("disk.<key>.temp"), its
   min / max and its alerts. A drive is known by a salted hash of its model, size and serial number (data\\drives.json), so none of
   these are written anywhere.
@@ -49,7 +50,7 @@ def _type(ssd, fact):
 
 def arrange(disks, infos=None, facts=None, keys=None, kinds=None):
     """The drives, main one first: [{"n" (Windows' disk number, as in the readings), "key", "main", "letters", "what", "type", "head",
-    "detail", "name", "raw", "bus"}]. disks: Windows' readings, infos: the sensor reader's, both by disk number as text. keys: {n:
+    "detail", "size" (bytes or None), "name", "raw", "bus"}]. disks: Windows' readings, infos: the sensor reader's, both by disk number as text. keys: {n:
     key}. kinds: {key: (ssd, nvme)} the sensor reader told before, for drives that don't tell Windows; it is added to."""
     infos, facts, keys, kinds = infos or {}, facts or {}, keys or {}, {} if kinds is None else kinds
     found = []
@@ -76,9 +77,61 @@ def arrange(disks, infos=None, facts=None, keys=None, kinds=None):
         what = _place(i, main) + (f" ({' '.join(letters)})" if letters else "")
         kind = _type(ssd, fact)
         out.append({"n": n, "key": key, "main": main, "letters": letters, "what": what, "type": kind, "head": _join(what, kind),
-                    "detail": _join(product, names.size(fact.get("size"))), "name": _join(what, kind, product), "raw": raw,
+                    "detail": _join(product, names.size(fact.get("size"))), "size": fact.get("size"), "name": _join(what, kind, product), "raw": raw,
                     "bus": fact.get("bus") or ""})
     return out
+
+
+def _amount(count):
+    """(number, unit) as people read it, never rounded down to 0 when there is something: ("20", "MB"), ("1.5", "GB"), ("1,100", "GB")."""
+    for size, unit in ((1e9, "GB"), (1e6, "MB"), (1e3, "KB")):
+        if count >= size * (0.9995 if unit != "KB" else 0):  # 999.9 MB is 1 GB
+            value = count / size
+            if unit == "GB" and value < 9.95:
+                return f"{value:.1f}".removesuffix(".0"), unit
+            return f"{max(1, value) if count else 0:,.0f}", unit
+
+
+def _of(used, total):
+    """"429 of 537 GB", "20 of 500 MB", "300 MB of 8 GB"."""
+    (a, unit), (b, whole) = _amount(used), _amount(total)
+    return f"{a} of {b} {whole}" if unit == whole or not used else f"{a} {unit} of {b} {whole}"
+
+
+def space(drive, volumes, there=True):
+    """{"text", "note", "percent"} for one of arrange()'s drives. text: "20 of 500 MB", or why there is no number; note: what the numbers
+    leave out, or ""; percent: how full, None (so no bar) when it isn't known. volumes: {letter: {"total", "free"}} of those Windows could
+    read. there False: Windows hasn't told its letters, so nothing is said."""
+    letters = drive["letters"]
+    if not there:
+        return {"text": "", "note": "", "percent": None}
+    if not letters:
+        return {"text": "No drive letter", "note": "Windows gives it no letter, so its space can't be shown.", "percent": None}
+    read = {x: volumes[x] for x in letters if (volumes.get(x) or {}).get("total")}
+    failed = " and ".join(x for x in letters if x not in read)
+    if not read:
+        return {"text": "Space can't be read", "percent": None,
+                "note": f"Windows can't read {failed}. The drive may be locked, not formatted, or made for another system."}
+    total = sum(v["total"] for v in read.values())
+    used = min(total, max(0, total - sum(v.get("free") or 0 for v in read.values())))
+    note, whole = "", drive.get("size")
+    if failed:
+        note = f"Without {failed}, which Windows can't read."
+    elif names.size(whole) and total < whole / 2:
+        number, unit = _amount(total)
+        some = " and ".join(letters)
+        note = f"{some} {'is' if len(letters) == 1 else 'are'} only {number} {unit} of this {names.size(whole)} drive. The rest has no drive letter."
+    return {"text": _of(used, total), "note": note, "percent": used / total * 100}
+
+
+def _with_space(snap, found):
+    """The list with each drive's "space" in it."""
+    latest = (snap.get("windows") or {}).get("latest")
+    disks, volumes = (latest or {}).get("disks") or {}, (latest or {}).get("volumes") or {}
+    there = {str(n) for n in disks}
+    for drive in found:
+        drive["space"] = space(drive, volumes, drive["n"] in there)
+    return found
 
 
 def _parts(snap):
@@ -97,7 +150,7 @@ def listed(snap):
     if isinstance(found, list):
         return found
     disks, infos = _parts(snap)
-    return arrange(disks or {}, infos)
+    return _with_space(snap, arrange(disks or {}, infos))
 
 
 class Register:
@@ -170,7 +223,7 @@ class Names:
         """facts: the source's, a new dict whenever they were asked again."""
         disks, infos = _parts(snap)
         if disks is None and not facts:  # Windows hasn't been read yet: too early to say which drive is which
-            snap["drives"] = arrange({}, infos)
+            snap["drives"] = _with_space(snap, arrange({}, infos))
             return snap
         known = {str(n): f or {} for n, f in (facts or {}).items()}
         if disks is None:  # Windows wasn't read this second: the drives are still there
@@ -186,7 +239,7 @@ class Names:
         made_from = (id(facts), idents)
         if made_from != self._from:
             self._from, self._keys = made_from, self.register.keys(idents)
-        snap["drives"] = arrange(disks, infos, known, self._keys, self._kinds)
+        snap["drives"] = _with_space(snap, arrange(disks, infos, known, self._keys, self._kinds))
         return snap
 
     def _not_theirs(self, snap, disks, infos, idents):

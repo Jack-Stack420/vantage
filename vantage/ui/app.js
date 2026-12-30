@@ -574,13 +574,11 @@ function renderOverview() {
     const html = listed.filter((a) => w.disks[a.n]).map((a) => {
       const n = a.n, d = w.disks[n];
       const info = r && r.drives ? r.drives[n] : null;
-      let total = 0, free = 0;
-      for (const letter of d.letters) { const v = w.volumes[letter]; if (v) { total += v.total; free += v.free; } }
-      const used = total ? (total - free) / total * 100 : null;
+      const s = a.space || { text: "", note: "", percent: null };  // in words, from the core (drives.space); no bar without a number
       const temp = info && num(info.temp) ? `<span class="${heat(info.temp, 50, 60)}">${tempTxt(info.temp)}</span> · ` : "";
       return `<div class="drive"${a.raw ? ` title="${esc(`Reported as: ${a.raw}`)}"` : ""}><div class="top"><b>${esc(a.head)}${a.detail ? `<small>${esc(a.detail)}</small>` : ""}</b>
-        <span>${total ? `${fx((total - free) / 1e9)} of ${fx(total / 1e9)} GB` : ""}</span></div>
-        <div class="bar"><b style="width:${num(used) ? used.toFixed(1) : 0}%"></b></div>
+        <span>${esc(s.text)}</span></div>
+        ${num(s.percent) ? `<div class="bar"><b style="width:${s.percent.toFixed(1)}%"></b></div>` : ""}${s.note ? `<div class="meta"><span>${esc(s.note)}</span></div>` : ""}
         <div class="meta"><span>${temp}${fx(d.busy)} % busy</span><span>read ${mbs(d.read)} MB/s · write ${mbs(d.write)} MB/s</span></div></div>`;
     }).join("");
     putHtml($("drives"), html || '<div class="row"><span class="k">No drives found</span><span class="v">—</span></div>');
@@ -1409,6 +1407,8 @@ function vantageSelfTest() {
   const disks = Array.from(document.querySelectorAll("#hw-drives .disk .verdict")).map((x) => x.textContent.trim());
   const heads = (sel) => Array.from(document.querySelectorAll(sel)).map((x) => x.firstChild.textContent).join(" | "), wanted = "Main drive (C:) · SSD | Second drive (D:) · Hard drive";
   check(heads("#drives .top b") === wanted && heads("#hw-drives .top b") === wanted && heads("#hw-rows tr.sub td") === wanted, `drives in order: ${heads("#drives .top b")}`);
+  const spaces = Array.from(document.querySelectorAll("#drives .drive .top > span")).map((x) => x.textContent).join(" | "), bars = document.querySelectorAll("#drives .drive .bar").length;
+  check(spaces === "1,100 of 2,000 GB | 1,500 of 4,000 GB" && bars === 2, `drives' space: ${spaces}, ${bars} bars`);
   check(disks.length === 2 && disks[0] === "Healthy" && disks[1] === "Keep an eye on it", `hardware drives: ${disks.join(" / ")}`);
   check(shown("hw-live").includes("Self-test numbers"), `hardware live badge: "${shown("hw-live")}"`);
   document.querySelector('#hw-filter button[data-v="GPU"]').click();

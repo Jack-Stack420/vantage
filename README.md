@@ -11,10 +11,10 @@ themes). It only reads: it never injects anything into a game, never overclocks,
 [Watch the 30-second video (with sound)](https://youtu.be/i_E2KSm-R0Y)
 
 ## Install
-1. Download **`Vantage-0.20.0-windows.zip`** from the
+1. Download **`Vantage-0.20.1-windows.zip`** from the
    **[Releases page](https://github.com/Jack-Stack420/vantage/releases/latest)**.
 2. Right-click the zip > **Extract All** > **Extract**.
-3. Open the extracted folder, then the `Vantage-0.20.0` folder in it.
+3. Open the extracted folder, then the `Vantage-0.20.1` folder in it.
 4. Double-click **`Vantage.exe`**. Done: no Python, no installer.
 
 **Windows says "Windows protected your PC"?** Click **More info**, then **Run anyway**. Windows shows this because Vantage isn't
@@ -41,6 +41,7 @@ else works right away.
   health from the drives' own SMART counters.
 - **Drives in order**: the main drive (the one the running Windows is on) first, then the others inside the computer, fastest kind
   first, then USB drives; the same order and names on every screen. It sorts itself when a drive is added, removed or swapped.
+  If a drive's space can't be read, or its letters cover only a small part of it, Vantage says so.
 - **History**: the hottest CPU / GPU temperatures and your gaming time over the last 24 hours, 7 days or 30 days.
 - **Mini panel**: a small always-on-top panel with the key numbers (Ctrl+Alt+M), and CPU / GPU temperatures as tray icons.
 - **Alerts**: a Windows notification when the CPU, GPU, drives or memory pass a limit you set, the GPU throttles itself, or a
@@ -83,10 +84,10 @@ reading a card doesn't give is left out, with the reason on the Hardware screen.
 - The GPU power cap is for NVIDIA cards only, the driver's first one.
 
 ## Good to know
-- **Where to keep it**: move the whole `Vantage-0.20.0` folder anywhere you own, for example to `C:\Apps\Vantage`, but not under
+- **Where to keep it**: move the whole `Vantage-0.20.1` folder anywhere you own, for example to `C:\Apps\Vantage`, but not under
   `C:\Program Files`: Vantage keeps its settings and history in a `data` folder next to itself. Keep `_internal` beside `Vantage.exe`.
 - **Desktop icon**: right-click `Vantage.exe` > Show more options > Send to > Desktop (create shortcut).
-- **Checking the download**: `Get-FileHash .\Vantage-0.20.0-windows.zip` in PowerShell shows the SHA256, which should match the
+- **Checking the download**: `Get-FileHash .\Vantage-0.20.1-windows.zip` in PowerShell shows the SHA256, which should match the
   release page.
 - **Smart App Control** (Windows 11), if it is on, may block programs that aren't code signed, with no "Run anyway". Then run
   Vantage from the source (below).
@@ -144,7 +145,7 @@ You don't need this if you use `Vantage.exe`.
    ```powershell
    python -m pip install --user pywebview pywin32 psutil
    ```
-3. Unpack the source zip (`Vantage-0.20.0.zip` on the Releases page) and double-click `Start Vantage.bat`.
+3. Unpack the source zip (`Vantage-0.20.1.zip` on the Releases page) and double-click `Start Vantage.bat`.
 
 ## Using it
 - **Ctrl+Alt+V** shows Vantage (or hides it if it is in front), even in a game. **Ctrl+Alt+O** toggles the overlay,

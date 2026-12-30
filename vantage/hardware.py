@@ -397,18 +397,15 @@ def drive_health(snap):
     one per drive Windows or the sensor reader knows, in drives.arrange()'s order and with its names."""
     if not isinstance(snap, dict):
         return []
-    w = (snap.get("windows") or {}).get("latest") or {}
     sensors = snap.get("sensors") or {}
     r = sensors.get("reading") or {}
-    volumes = w.get("volumes") or {}
     infos = {str(k): v for k, v in (r.get("drives") or {}).items()}
     out = []
     for drive in drives.listed(snap):
         info, letters = infos.get(drive["n"]), drive["letters"]
         health = (info or {}).get("health") or {}
         level, headline, text = verdict(info, sensors.get("state") == "on")
-        total = sum((volumes.get(x) or {}).get("total") or 0 for x in letters)
-        free = sum((volumes.get(x) or {}).get("free") or 0 for x in letters)
+        space = drive["space"]
         facts = []
         if info:
             raw = health.get("raw") or {}
@@ -431,12 +428,14 @@ def drive_health(snap):
                 v = _count(raw, attribute)
                 if v is not None:
                     facts.append([label, f"{v:,}"])
-        if total:
-            facts.append(["Space used", f"{(total - free) / 1e9:,.0f} of {total / 1e9:,.0f} GB"])
+        if space["text"]:
+            facts.append(["Space" if space["percent"] is None else "Space used", space["text"]])
+        if space["note"]:
+            facts.append(["About its space", space["note"]])
         if drive["bus"]:
             facts.append(["Connected by", drive["bus"]])
         out.append({"n": drive["n"], "key": drive["key"], "head": drive["head"], "detail": drive["detail"], "raw": drive["raw"], "letters": letters,
                     "level": level, "headline": headline, "text": text, "life": _num((info or {}).get("life")),
-                    "used": (total - free) / total * 100 if total else None,
+                    "used": space["percent"],
                     "age": _num((info or {}).get("age")), "facts": facts})
     return out

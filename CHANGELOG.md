@@ -7,6 +7,14 @@ middle number (0.13.1 -> 0.14.0), a fix the last one (0.14.0 -> 0.14.1). Commits
 The versions up to 0.14.0 were worked out afterwards from the git history (the commit is in brackets); the app itself said
 0.1.0 all that time.
 
+## 0.20.1 - 2026-12-30
+- **A small partition no longer shows "0 of 0 GB"**: small amounts are in MB (or KB), such as "20 of 500 MB", on a USB stick with only a small
+  partition on it.
+- **When the letters cover less than half of a drive**, a line says so: "F: is only 500 MB of this 64 GB drive. The rest has no drive letter."
+- **Space that isn't known is said in words**: "Space can't be read" or "No drive letter", with the reason under it and no empty bar.
+- The same words on the Overview, in drive health and in `--readings`.
+- The space of a drive that was just plugged in is read at once, not up to 30 seconds later.
+
 ## 0.20.0 - 2026-12-30
 - **Drives in order, the main one first**: the main drive is the one the running Windows is on, asked from Windows and never taken from a
   drive number, a letter or a name; an old copy of Windows on another drive doesn't count. Then the other drives inside the computer, the

@@ -116,6 +116,89 @@ class TestOrder(unittest.TestCase):
         self.assertEqual([d["what"] for d in got][9:], ["Tenth drive (L:)", "Drive 11 (M:)", "Drive 12 (N:)"])
 
 
+MB, GB = 10 ** 6, 10 ** 9
+
+
+class TestSpace(unittest.TestCase):
+    """How full a drive is, in words: drives.space(), and the same on every screen."""
+
+    def snap(self, letters, volumes, size=64 * GB):
+        """One USB stick beside the main drive. volumes: {letter: (total, free)}"""
+        snap = snapshot({"0": disk("C:"), "1": disk(letters)})
+        snap["windows"]["latest"]["volumes"] = {x: {"total": t, "free": f} for x, (t, f) in {"C:": (TB, TB // 2), **volumes}.items()}
+        return drives.Names().apply(snap, {0: fact(main=True), 1: fact("Stick", "USB", None, size=size)})
+
+    def space(self, *args, **more):
+        return self.snap(*args, **more)["drives"][1]["space"]
+
+    def test_a_small_partition_on_a_big_stick(self):
+        """The case that showed "0 of 0 GB": a big stick whose only letter is a small partition."""
+        got = self.space("F:", {"F:": (500 * MB, 480 * MB)})
+        self.assertEqual(got["text"], "20 of 500 MB")
+        self.assertEqual(got["note"], "F: is only 500 MB of this 64 GB drive. The rest has no drive letter.")
+        self.assertAlmostEqual(got["percent"], 20 / 500 * 100)
+
+    def test_amounts(self):
+        for used, total, want in ((429 * GB, 537 * GB, "429 of 537 GB"), (1100 * GB, 2000 * GB, "1,100 of 2,000 GB"), (300 * MB, 8 * GB, "300 MB of 8 GB"),
+                                  (0, 500 * MB, "0 of 500 MB"), (0, 8 * GB, "0 of 8 GB"), (20_000, 100 * MB, "20 KB of 100 MB"), (1, 100 * MB, "1 KB of 100 MB"),
+                                  (1.5 * GB, 1.9 * GB, "1.5 of 1.9 GB"), (999.9 * MB, 5 * GB, "1 of 5 GB"), (900_000, 900_000, "900 of 900 KB")):
+            self.assertEqual(self.space("F:", {"F:": (total, total - used)}, size=total)["text"], want)
+
+    def test_never_zero_of_zero(self):
+        for power in range(3, 14):
+            for total in (10 ** power, 4 * 10 ** power, 9.996 * 10 ** power):
+                self.assertNotRegex(self.space("F:", {"F:": (total, 0)}, size=total)["text"], r"(^|of )0 ", total)
+
+    def test_a_letter_that_cannot_be_read(self):
+        for volumes in ({}, {"F:": (0, 0)}):
+            got = self.space("F:", volumes)
+            self.assertEqual((got["text"], got["percent"]), ("Space can't be read", None))
+            self.assertIn("Windows can't read F:", got["note"])
+
+    def test_no_letter(self):
+        got = self.space("", {})
+        self.assertEqual((got["text"], got["percent"]), ("No drive letter", None))
+
+    def test_several_letters(self):
+        got = self.space("F: G:", {"F:": (30 * GB, 15 * GB), "G:": (30 * GB, 25 * GB)})
+        self.assertEqual((got["text"], got["note"]), ("20 of 60 GB", ""))
+        got = self.space("F: G:", {"F:": (500 * MB, 0), "G:": (GB, 0)})
+        self.assertEqual(got["note"], "F: and G: are only 1.5 GB of this 64 GB drive. The rest has no drive letter.")
+        got = self.space("F: G:", {"F:": (500 * MB, 0)})
+        self.assertEqual(got["note"], "Without G:, which Windows can't read.", "the rest may be on G:")
+
+    def test_a_normal_drive_has_no_note(self):
+        self.assertEqual(self.snap("F:", {"F:": (63 * GB, GB)})["drives"][0]["space"], {"text": "500 of 1,000 GB", "note": "", "percent": 50.0})
+        self.assertEqual(self.space("F:", {"F:": (63 * GB, GB)})["note"], "")
+        self.assertEqual(self.space("F:", {"F:": (500 * MB, GB)}, size=None)["note"], "", "the drive's own size isn't known")
+        self.assertEqual(self.space("F:", {"F:": (500 * MB, GB)})["percent"], 0, "more free than there is")
+
+    def test_nothing_is_claimed_before_windows_was_read(self):
+        snap = snapshot({}, {0: info()})
+        snap["windows"] = {"latest": None}
+        self.assertEqual(drives.Names().apply(snap, {})["drives"][0]["space"], {"text": "", "note": "", "percent": None})
+        self.assertFalse([f for f in hardware.drive_health(snap)[0]["facts"] if "pace" in f[0]])
+
+    def test_everywhere_the_same(self):
+        for letters, volumes, label in (("F:", {"F:": (500 * MB, 480 * MB)}, "Space used"), ("F:", {}, "Space"), ("", {}, "Space")):
+            snap = self.snap(letters, volumes)
+            space, health = snap["drives"][1]["space"], hardware.drive_health(snap)[1]
+            facts = dict(health["facts"])
+            self.assertEqual((facts[label], facts["About its space"], health["used"]), (space["text"], space["note"], space["percent"]))
+            snap.pop("drives")
+            self.assertEqual(drives.listed(snap)[1]["space"]["text"], space["text"], "a snapshot without names")
+        with open(os.path.join(ROOT, "vantage", "ui", "app.js"), encoding="utf-8") as f:
+            page = f.read()
+        self.assertIn("a.space ||", page)
+        self.assertNotIn("w.volumes", page, "the page works nothing out itself")
+
+    def test_readings_text(self):
+        snap = readers.demo_snapshot(1000.0)
+        snap["windows"]["latest"]["volumes"]["D:"] = {"total": 500 * MB, "free": 480 * MB}
+        drives.Names().apply(snap, {0: fact(size=64 * GB), 1: fact(main=True)})
+        self.assertIn("; 20 of 500 MB; D: is only 500 MB of this 64 GB drive.", "\n".join(readers.describe(snap)))
+
+
 class TestNames(unittest.TestCase):
     def test_models(self):
         for raw, want in (("Samsung SSD 970 EVO Plus 1TB", "Samsung 970 Evo Plus"), ("WDC WD10EZEX-08WN4A0", "Western Digital WD10EZEX"),
@@ -346,6 +429,19 @@ class TestReader(unittest.TestCase):
         self.assertEqual(self.heads(4.0), ["Main drive (C:) · SSD", "Second drive (D:) · SSD"])
         self.source.about[2] = HDD  # another drive under the same number, e.g. while the computer slept
         self.assertEqual(self.heads(40.0), ["Main drive (C:) · SSD", "Second drive (D:) · Hard drive"])
+
+    def test_a_new_drives_space_is_read_at_once(self):
+        """Without waiting for the 30 s round, and once more a moment later when Windows wasn't ready."""
+        volumes = {"C:": (TB, GB), "E:": (TB, GB)}
+        self.source.volumes = lambda: dict(volumes)
+        text = lambda t: self.r.step(t)["drives"][-1]["space"]["text"]  # noqa: E731
+        text(1.0)
+        self.source.disks[2], self.source.about[2] = disk("F:"), fact("Stick", "USB", None)
+        self.assertEqual(text(2.0), "Space can't be read")
+        volumes["F:"] = (500 * MB, 480 * MB)
+        self.assertEqual(text(5.0), "20 of 500 MB")
+        self.source.disks[3], self.source.about[3], volumes["G:"] = disk("G:"), fact("Stick 2", "USB", None), (8 * GB, 0)
+        self.assertEqual(text(6.0), "8 of 8 GB")
 
     def test_windows_does_not_answer(self):
         self.source.about = None

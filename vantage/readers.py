@@ -20,6 +20,7 @@ from . import drives, games, hardware, store
 from .winperf import pick_adapter
 
 RETRY_SECS = 10.0  # before trying NVML again after it failed or stopped answering
+MOUNT_SECS = 3.0   # a drive that just came: Windows may need a moment before its space can be read
 SLOW_SECS = 30.0   # adapters, drive space and which drives there are: they rarely change
 LINK_SECS = 10.0   # the GPU's PCIe link
 
@@ -97,6 +98,9 @@ class WindowsReader:
         disks = {n: d["letters"] for n, d in c["disks"].items()}
         if self._disks is not None and set(disks) != set(self._disks):
             self.source.rebuild()  # a drive came or went
+        if self._disks is not None and disks != self._disks:
+            self._volumes = self.source.volumes()
+            self._slow_due = min(self._slow_due, t + MOUNT_SECS)
         if disks != self._disks or t >= self._slow_due:
             try:
                 self.facts = self.source.facts(disks)
@@ -403,7 +407,8 @@ def describe(snap, sensors_now=None):
                 continue
             lines.append(f"{drive['head']}{' · ' + drive['detail'] if drive['detail'] else ''}: {_fmt(disk['busy'], ' %')} busy, "
                          f"read {_fmt(None if disk['read'] is None else disk['read'] / mb, ' MB/s', 1)}, "
-                         f"write {_fmt(None if disk['write'] is None else disk['write'] / mb, ' MB/s', 1)}")
+                         f"write {_fmt(None if disk['write'] is None else disk['write'] / mb, ' MB/s', 1)}"
+                         + "".join(f"; {text}" for text in (drive["space"]["text"], drive["space"]["note"]) if text))
         lines.append(f"Network  down {_fmt(None if net['down'] is None else net['down'] / 1024, ' KB/s', 1)}, "
                      f"up {_fmt(None if net['up'] is None else net['up'] / 1024, ' KB/s', 1)}")
     else:
