@@ -234,6 +234,17 @@ class TestWatchdog(unittest.TestCase):
         self.assertIn("somewhere_slow", first[2])
         self.assertIn("answers again after 1 s", self.said[1])
 
+    def test_waking_up_isnt_a_stall(self):
+        """After a sleep the clock may have gone on while every program was stopped: 73 s once, with nothing wrong."""
+        self.beat_for(0.3)
+        with mock.patch.object(self.module, "slept", return_value=self.module.slept() + 9000):
+            self.dog.last -= 73
+            time.sleep(0.25)
+            self.beat_for(0.3)
+            self.assertEqual(self.said, [])
+            time.sleep(1)  # stuck after it woke up: still written down
+        self.assertIn("has not answered", "".join(self.said))
+
     def test_nothing_personal(self):
         text = self.module.stacks()
         for word in (os.path.expanduser("~"), os.path.basename(os.path.expanduser("~")) + "/", ROOT):

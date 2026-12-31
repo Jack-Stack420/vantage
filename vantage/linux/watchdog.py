@@ -3,7 +3,8 @@
 The main thread says beat() again and again from its own loop: the window process from GTK's, the core from Core.run().
 If nothing is heard for LIMIT seconds, one dump is written, and one more line once it answers again. Nothing is ended or
 restarted here. Only file, line and function names of the program are written: no values, and no path that leads through the
-user's folders. A sleeping computer doesn't count (time.monotonic stands still meanwhile).
+user's folders. A sleeping computer doesn't count: time.monotonic mostly stands still meanwhile, but some laptops wake for
+moments with every program still stopped, and that adds up. So after a sleep the time without a beat starts again.
 Not seen: a main thread that hangs inside C code without letting other Python threads run.
 """
 import os
@@ -39,6 +40,11 @@ def stacks(first=None):
             lines.append(f"    {place(code.co_filename)}:{frame.f_lineno} {code.co_name}")
             frame = frame.f_back
     return "\n".join(lines)
+
+
+def slept():
+    """How long this computer has slept since it was started, in seconds."""
+    return time.clock_gettime(time.CLOCK_BOOTTIME) - time.monotonic()
 
 
 def to_file(path):
@@ -78,7 +84,10 @@ class Watchdog:
 
     def _run(self):
         told = None  # the beat after which the stall that was written down began
+        asleep, woke = slept(), 0.0
         while not self._quit.wait(min(1.0, self.limit / 4)):
+            if slept() - asleep > 0.5:
+                asleep, woke = slept(), time.monotonic()
             last = self.last
             if told is not None and last != told:
                 try:
@@ -86,6 +95,6 @@ class Watchdog:
                 except OSError:
                     pass
                 told = None
-            if told is None and time.monotonic() - last > self.limit:
+            if told is None and time.monotonic() - max(last, woke) > self.limit:
                 told = last
                 self.report(f"the {self.who} has not answered for {self.limit:g} s")

@@ -437,8 +437,9 @@ class TestRealReaders(unittest.TestCase):
         self.assertLessEqual({"CPU/load", "Memory/used"}, ids)
         if r.gpu.error is None:
             self.assertIn("GPU/temp", ids)
-            self.assertNotEqual(v["gpu"]["level"], "off")
-            self.assertEqual(v["gpu_seconds"], 2)
+            if (r.gpu.latest or {}).get("reasons") is not None:  # only NVIDIA's driver tells why a card slows down
+                self.assertNotEqual(v["gpu"]["level"], "off")
+                self.assertEqual(v["gpu_seconds"], 2)
         self.assertTrue(v["drives"])
         json.dumps(v)
 

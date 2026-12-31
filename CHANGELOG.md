@@ -17,6 +17,8 @@ The versions up to 0.14.0 were worked out afterwards from the git history (the c
   doesn't have it, and the tidied names.
 - Linux, new in this version: a **battery** card on laptops, "This computer" in Settings > About, `--graphics` for bug reports, a processor's
   name on the Hardware screen, and a reading that a graphics card never gives is left out of the overlay and the mini panel.
+- Linux: waking the laptop from sleep is no longer written into the log as "the window has not answered". Run from the source, the launch option for FPS
+  works again (`play.sh` had lost its permission to be started; the .deb was never affected).
 - Windows: names of the mainboard and of AMD and Intel graphics are tidied: the maker once in front, no "(TM)" or "Co., Ltd.". Nothing else looks different.
 
 ## 0.20.1 - 2026-12-30
